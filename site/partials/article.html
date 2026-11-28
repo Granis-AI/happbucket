@@ -1,0 +1,25 @@
+<article class="article">
+  <header class="article-head">
+    <div class="article-head-inner">
+      <p class="article-meta"><a class="article-meta-back" href="/articles">Articles</a><span class="article-meta-sep" aria-hidden="true">/</span><time datetime="{{date}}">{{dateHuman}}</time><span class="article-meta-sep" aria-hidden="true">/</span><span>{{minutes}} min read</span></p>
+      <h1 class="article-title">{{title}}</h1>
+      <p class="article-standfirst">{{description}}</p>
+    </div>
+  </header>
+  <div class="prose article-body">
+{{content}}
+  </div>
+  <footer class="article-foot">
+    {{pager}}
+    <aside class="article-about" aria-label="About hAppBucket">
+      <p class="article-about-label">About hAppBucket</p>
+      <p>hAppBucket is an S3 endpoint you run beside your own Holochain node, for hApps (Holochain apps) and self-hosters: your files stay encrypted on storage you own, and your Holochain key is designed to hold the rules. Built by Granis AI.</p>
+      <ul class="article-about-links">
+        <li><a class="link-arrow" href="/start">Get started</a></li>
+        <li><a class="link-arrow" href="/how-it-works">How it works</a></li>
+        <li><a class="link-arrow" href="/">Overview</a></li>
+        <li><a class="link-arrow" href="https://granis.ai/holochain?utm_source=happbucket&amp;pathway=holochain">Granis Personal on Holochain</a></li>
+      </ul>
+    </aside>
+  </footer>
+</article>

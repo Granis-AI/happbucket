@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!--
+    hAppBucket mark: the data bucket. 3 data rows on 1 straight taper; the top row carries a 2-unit lip
+    so it reads as a bucket. Plain Signal orange, no tile. 32-unit grid: every horizontal edge sits on
+    an even unit, so it lands on whole pixels at 16 and 32 px. Construction: docs/site-brand-and-copy.md §2.
+  -->
+  <path fill="#FF5B14" d="M2 4H30V8H28L27.273 12H4.727L4 8H2ZM5.091 14H26.909L25.818 20H6.182ZM6.545 22H25.455L24.364 28H7.636Z"/>
+</svg>

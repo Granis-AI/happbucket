@@ -1,0 +1,10 @@
+manifest_version: "0"
+name: happbucket
+roles:
+  - name: happbucket
+    provisioning:
+      strategy: create
+      deferred: false
+    dna:
+      path: ./happbucket.dna
+      clone_limit: 1024

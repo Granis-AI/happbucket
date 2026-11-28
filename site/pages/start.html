@@ -1,0 +1,162 @@
+<!--
+title: Get started with hAppBucket · Your first 2 minutes with the S3 gateway
+description: Every command to run hAppBucket's gateway on your own computer in evaluation mode and use it from the AWS CLI or Bun's S3 client, with its requirements and what is still to come.
+nav: start
+-->
+<header class="page-head">
+  <div class="wrap">
+    <p class="tape"><span>Get started</span><span>Evaluation mode</span></p>
+    <h1 class="page-title"><!-- REPO-ACCESS: private -->Your first 2&nbsp;minutes with&nbsp;hAppBucket<!-- /REPO-ACCESS -->
+<!-- REPO-ACCESS: public
+Run hAppBucket on your machine in 2&nbsp;minutes
+/REPO-ACCESS --></h1>
+    <p class="page-lede"><!-- REPO-ACCESS: private -->These are the exact steps to start an S3 endpoint on your own computer and upload, list and read back a file with the AWS CLI or Bun's S3 client. The source opens on GitHub with the first public preview; until then this page shows what you will run. No Holochain knowledge needed.<!-- /REPO-ACCESS -->
+<!-- REPO-ACCESS: public
+You will start an S3 endpoint on your own computer, then upload, list and read back a file with the AWS CLI or Bun's S3 client. These steps need no Holochain knowledge.
+/REPO-ACCESS --></p>
+  </div>
+</header>
+
+<div class="wrap start">
+  <div class="start-main prose">
+    <section class="doc-section" id="what" aria-labelledby="what-title">
+      <p class="eyebrow"><span class="eyebrow-num">01</span>What you will have</p>
+      <h2 id="what-title">An S3 endpoint running on your own computer.</h2>
+      <ul>
+        <li>The <code>happbucket</code> gateway serving S3 at <code>http://127.0.0.1:9000</code>.</li>
+        <li>A bucket and a file you uploaded, sealed into 4&nbsp;MiB encrypted chunks and written as 1&nbsp;file per object in a folder on your disk.</li>
+        <li>The same endpoint answering the AWS CLI and Bun's built-in S3 client, with no new library in your code.</li>
+      </ul>
+    </section>
+
+    <section class="doc-section" id="requirements" aria-labelledby="requirements-title">
+      <p class="eyebrow"><span class="eyebrow-num">02</span>What you need</p>
+      <h2 id="requirements-title">Bun and an S3 client.</h2>
+      <ul>
+        <li><a href="https://bun.sh">Bun</a> 1.2 or newer, to run the gateway.</li>
+        <li>An S3 client. These steps use the AWS CLI 2.13 or newer (older versions ignore <code>AWS_ENDPOINT_URL</code> and would send requests to real AWS) and Bun's built-in S3 client.</li>
+        <li><code>openssl</code>, which macOS and most Linux systems include, to make a throwaway access key.</li>
+      </ul>
+    </section>
+
+    <section class="doc-section" id="steps" aria-labelledby="steps-title">
+      <p class="eyebrow"><span class="eyebrow-num">03</span>Steps</p>
+      <h2 id="steps-title">Start the gateway, then talk to it.</h2>
+
+      <ol class="run-steps">
+        <li>
+          <h3>Get the source</h3>
+<!-- REPO-ACCESS: private -->
+          <p class="callout callout-note">The source opens on GitHub with the first public preview, and this step becomes 1&nbsp;<code>git clone</code>. <a href="https://github.com/Granis-AI" target="_blank" rel="noopener">Follow the organisation</a> to see it land. Every step after this one is exactly what you will run.</p>
+<!-- /REPO-ACCESS -->
+<!-- REPO-ACCESS: public
+<pre class="cmd"><code>git clone https://github.com/Granis-AI/happbucket &amp;&amp; cd happbucket</code></pre>
+/REPO-ACCESS -->
+        </li>
+        <li>
+          <h3>Install</h3>
+<pre class="cmd"><code>bun install</code></pre>
+        </li>
+        <li>
+          <h3>Make a throwaway access key</h3>
+          <p>Any values work for a local run. The gateway reads them from these 2 variables and never prints the secret. They replace any real AWS keys in this terminal until you close it.</p>
+<pre class="cmd"><code>export AWS_ACCESS_KEY_ID="dev-$(openssl rand -hex 4)"
+export AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 20)"</code></pre>
+        </li>
+        <li>
+          <h3>Start the gateway</h3>
+<pre class="cmd"><code>bun run happbucket dev &amp;</code></pre>
+          <p>The <code>&amp;</code> keeps it running in the background of this terminal, so the next steps can reuse the key you just set. It prints where it serves, your access key id, its data folder and its index mode:</p>
+<pre class="out"><code>hAppBucket 0.1.0 is serving S3 at http://127.0.0.1:9000
+access key   &lt;id&gt; (secret read from AWS_SECRET_ACCESS_KEY)
+data         &lt;folder&gt; (1 file per object, sealed in 4 MiB AES-256-GCM chunks)
+index        in memory: evaluation mode, every start is a clean slate
+Stop with Ctrl+C, or with kill %1 if you started it with a trailing &amp;.</code></pre>
+          <p>Change the address or folder with <code>--port</code>, <code>--host</code> and <code>--data</code>; <code class="code-wrap">bun run happbucket dev --help</code> lists them. Every start is a clean slate: each start uses a fresh encryption key, so the gateway marks its data folder as a dev folder and empties it, and it refuses to start on a non-empty folder it did not create. Stop it later with <code>kill %1</code>.</p>
+        </li>
+        <li>
+          <h3>Use it from the command line</h3>
+          <p>In the same terminal, point the AWS CLI at the gateway and store a file:</p>
+<pre class="cmd"><code>export AWS_ENDPOINT_URL=http://127.0.0.1:9000 AWS_DEFAULT_REGION=us-east-1
+aws s3 mb s3://demo
+aws s3 cp ./photo.jpg s3://demo/photo.jpg
+aws s3 ls s3://demo</code></pre>
+          <p>Any file works in place of <code>photo.jpg</code>.</p>
+        </li>
+        <li>
+          <h3>Use it from your code</h3>
+          <p>Bun's built-in S3 client talks to the same endpoint. Save this as <code>hello.ts</code> and run <code>bun hello.ts</code> in the same terminal:</p>
+<pre class="cmd" data-copy="code"><code><span class="tok-k">import</span> { S3Client } <span class="tok-k">from</span> <span class="tok-s">"bun"</span>;
+
+<span class="tok-k">const</span> s3 = <span class="tok-k">new</span> S3Client({
+  endpoint: <span class="tok-s">"http://127.0.0.1:9000"</span>,
+  bucket: <span class="tok-s">"demo"</span>,
+  region: <span class="tok-s">"us-east-1"</span>,
+  accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+});
+
+<span class="tok-k">await</span> s3.write(<span class="tok-s">"notes/hello.txt"</span>, <span class="tok-s">"hello"</span>);
+console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/hello.txt"</span>).text()); <span class="tok-c">// hello</span></code></pre>
+        </li>
+      </ol>
+    </section>
+
+    <section class="doc-section" id="what-happened" aria-labelledby="what-happened-title">
+      <p class="eyebrow"><span class="eyebrow-num">04</span>What just happened</p>
+      <h2 id="what-happened-title">Your file became sealed chunks on your disk.</h2>
+      <ul>
+        <li>The gateway checked the signature on each request against your access key, and refused anything signed with a different secret.</li>
+        <li>It sealed the file into 4&nbsp;MiB encrypted chunks, each with its own key and tamper check, written as 1&nbsp;file per object in the data folder.</li>
+        <li>It recorded the file's name, size and where its sealed chunks are in its index, which lives in memory in this mode.</li>
+        <li>Reading it back decrypts and verifies the chunks, and a range read touches only the chunks it crosses. Deleting the file removes its sealed file: in our run, deleting a 9&nbsp;MB file took the data folder from about 8.8&nbsp;MB down to under 20&nbsp;KB.</li>
+      </ul>
+      <aside class="callout">
+        <p class="callout-label">Checked on 27 Nov 2026</p>
+        <p>A script runs these steps end to end in about 3&nbsp;s. With the AWS CLI v2: create a bucket, upload a 13-byte file and a 9&nbsp;MB multipart upload, list, a byte-identical download, a range read across a 4&nbsp;MiB chunk boundary, a presigned link read with no credentials, delete freeing the disk, and a wrong secret refused. With Bun's S3 client: the <code>hello.ts</code> sample on this page writes and reads back. Also checked: the secret appears in neither the data folder nor the log, <code>kill %1</code> stops the gateway, and a restart is a clean slate.</p>
+      </aside>
+    </section>
+
+    <section class="doc-section" id="not-yet" aria-labelledby="not-yet-title">
+      <p class="eyebrow"><span class="eyebrow-num">05</span>What evaluation mode leaves out today</p>
+      <h2 id="not-yet-title">An honest list of what comes next.</h2>
+      <ul>
+        <li><strong>Every start is a clean slate.</strong> The index lives in memory and each start uses a fresh encryption key, so the gateway empties its dev data folder when it starts. Keeping the index in your own Holochain cell, signed by your key, is milestone M2.</li>
+        <li><strong>Listing all your buckets</strong> (<code>aws s3 ls</code> with no bucket name) is not implemented yet. List 1&nbsp;bucket with <code>aws s3 ls s3://demo</code>.</li>
+        <li><strong>Sealed objects go to a local folder.</strong> The Cloudflare R2 driver is also M2.</li>
+        <li><strong>rclone and restic</strong> are the next clients to test: unmodified rclone and restic conformance is M3.</li>
+        <li><strong>You run it from source with Bun.</strong> Installable packages, an npm package and a Docker image, come with the v0.1.0 release (M5).</li>
+        <li><strong>Other S3 SDKs</strong> are expected to work with a path-style endpoint; so far the AWS CLI and Bun's client are the ones we have run.</li>
+      </ul>
+    </section>
+
+    <section class="doc-section" id="next" aria-labelledby="next-title-start">
+      <p class="eyebrow"><span class="eyebrow-num">06</span>Where this goes</p>
+      <h2 id="next-title-start">From your laptop to your own node and your own cloud.</h2>
+      <ol class="milestones">
+        <li>
+          <span class="milestone-id" aria-hidden="true">M2</span>
+          <div>
+            <div class="milestone-head"><h3>M2 · Holochain cell and Cloudflare</h3><span class="tag tag-planned">Next</span></div>
+            <p>The index, the wrapped keys and the access grants will live in your own Holochain cell, signed by your key. A 1-click package will set up the gateway, a Holochain node and an R2 bucket in your own Cloudflare account.</p>
+          </div>
+        </li>
+        <li>
+          <span class="milestone-id" aria-hidden="true">M3</span>
+          <div>
+            <div class="milestone-head"><h3>M3 · rclone and restic</h3><span class="tag tag-planned">Planned</span></div>
+            <p>Unmodified rclone sync and mount, and restic backup and restore, against live endpoints.</p>
+          </div>
+        </li>
+        <li>
+          <span class="milestone-id" aria-hidden="true">M5</span>
+          <div>
+            <div class="milestone-head"><h3>M5 · Packages and v0.1.0</h3><span class="tag tag-planned">Planned</span></div>
+            <p>The npm package, the Docker image and the first public release under <span class="nowrap">MIT OR Apache-2.0</span>.</p>
+          </div>
+        </li>
+      </ol>
+      <p><a class="link-arrow" href="/how-it-works">How hAppBucket works, in full</a></p>
+    </section>
+  </div>
+</div>

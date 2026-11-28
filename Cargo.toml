@@ -1,0 +1,17 @@
+[workspace]
+members = [
+  "dnas/happbucket/zomes/integrity/happbucket_integrity",
+  "dnas/happbucket/zomes/coordinator/happbucket",
+]
+resolver = "2"
+
+[workspace.dependencies]
+hdi = "=0.8.1"
+hdk = "=0.7.1"
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+holochain_serialized_bytes = "=0.0.57"
+
+[profile.release]
+opt-level = "z"
+lto = true

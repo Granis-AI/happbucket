@@ -1,0 +1,316 @@
+<!--
+title: hAppBucket · An S3 endpoint you run beside your own Holochain node
+description: hAppBucket pairs an S3-compatible gateway with a Holochain app that holds the file index and access grants, so the S3 tools you know work on storage you own. Built by Granis AI.
+nav: home
+-->
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="tape"><span>S3-compatible</span><span>Self-hosted</span><span>Holochain 0.7.1</span></p>
+      <h1 class="hero-title" id="hero-title">An S3 endpoint you run beside your own Holochain node.</h1>
+      <p class="hero-lede">Point the S3 SDK or tool you already use at hAppBucket. It encrypts each file in 4&nbsp;MiB chunks on storage you own, and it is designed so your own Holochain key decides who may read or write them.</p>
+      <div class="cta-row">
+        <a class="button button-primary" href="/start">Get started <span class="button-arrow" aria-hidden="true">→</span></a>
+        <a class="button button-secondary" href="/how-it-works">How it works</a>
+      </div>
+      <p class="hero-status"><span class="status-dot" aria-hidden="true"></span><span><strong>In active build.</strong> <!-- REPO-ACCESS: private -->It runs in evaluation mode on our machines today; the source opens with the first public preview.<!-- /REPO-ACCESS -->
+<!-- REPO-ACCESS: public
+It runs today on your own machine in evaluation mode. The first public release is planned as v0.1.0.
+/REPO-ACCESS --></span></p>
+    </div>
+    <figure class="hero-figure">
+      <svg class="hero-svg-wide" viewBox="0 0 600 420" role="img" aria-labelledby="hero-fig-title">
+        <title id="hero-fig-title">A diagram of hAppBucket: your Holochain key signs for a bucket built from encrypted 4 MiB chunks, which rests on storage you own.</title>
+        <path class="fig-body" d="M56 150H336V190H316L308.7 230H83.3L76 190H56ZM86.9 250H305.1L294.2 310H97.8ZM101.5 330H290.5L279.6 390H112.4Z"/>
+        <g class="fig-cuts"><rect x="106.7" y="189" width="4" height="42"/><rect x="135.8" y="189" width="4" height="42"/><rect x="164.9" y="189" width="4" height="42"/><rect x="194" y="189" width="4" height="42"/><rect x="223.1" y="189" width="4" height="42"/><rect x="252.2" y="189" width="4" height="42"/><rect x="281.3" y="189" width="4" height="42"/><rect x="120" y="249" width="4" height="62"/><rect x="149.6" y="249" width="4" height="62"/><rect x="179.2" y="249" width="4" height="62"/><rect x="208.8" y="249" width="4" height="62"/><rect x="238.4" y="249" width="4" height="62"/><rect x="268" y="249" width="4" height="62"/><rect x="134.6" y="329" width="4" height="62"/><rect x="164.3" y="329" width="4" height="62"/><rect x="194" y="329" width="4" height="62"/><rect x="223.7" y="329" width="4" height="62"/><rect x="253.4" y="329" width="4" height="62"/></g>
+        <g class="fig-seals"><rect x="95.7" y="196" width="5" height="5"/><rect x="124.8" y="196" width="5" height="5"/><rect x="153.9" y="196" width="5" height="5"/><rect x="183" y="196" width="5" height="5"/><rect x="212.1" y="196" width="5" height="5"/><rect x="241.2" y="196" width="5" height="5"/><rect x="270.3" y="196" width="5" height="5"/><rect x="305" y="196" width="5" height="5"/><rect x="109" y="256" width="5" height="5"/><rect x="138.6" y="256" width="5" height="5"/><rect x="168.2" y="256" width="5" height="5"/><rect x="197.8" y="256" width="5" height="5"/><rect x="227.4" y="256" width="5" height="5"/><rect x="257" y="256" width="5" height="5"/><rect x="294.1" y="256" width="5" height="5"/><rect x="123.6" y="336" width="5" height="5"/><rect x="153.3" y="336" width="5" height="5"/><rect x="183" y="336" width="5" height="5"/><rect x="212.7" y="336" width="5" height="5"/><rect x="242.4" y="336" width="5" height="5"/><rect x="279.5" y="336" width="5" height="5"/></g>
+        <path class="fig-key-solid" fill-rule="evenodd" d="M126 70a24 24 0 1 0 48 0a24 24 0 1 0-48 0ZM136 70a14 14 0 1 1 28 0a14 14 0 1 1-28 0Z"/><path class="fig-key-solid" d="M169 65H262V75H169ZM230 75H240V92H230ZM248 75H258V86H248Z"/>
+        <path class="fig-sign" d="M196 80V140"/><path class="fig-arrow" d="M196 148l-6-10h12z"/>
+        <path class="fig-ground-line" d="M40 398H352"/><path class="fig-ground-hatch" d="M52 398l-10 14M76 398l-10 14M100 398l-10 14M124 398l-10 14M148 398l-10 14M172 398l-10 14M196 398l-10 14M220 398l-10 14M244 398l-10 14M268 398l-10 14M292 398l-10 14M316 398l-10 14M340 398l-10 14"/>
+        <g class="fig-callouts">
+          <path class="fig-leader" d="M272 70H368M330 280H368M358 398H368"/>
+          <circle class="fig-balloon" cx="384" cy="70" r="16"/><text class="fig-balloon-num" x="384" y="76" text-anchor="middle">1</text>
+          <circle class="fig-balloon" cx="384" cy="280" r="16"/><text class="fig-balloon-num" x="384" y="286" text-anchor="middle">2</text>
+          <circle class="fig-balloon" cx="384" cy="398" r="16"/><text class="fig-balloon-num" x="384" y="404" text-anchor="middle">3</text>
+          <text class="fig-label" x="410" y="66">YOUR KEY</text>
+          <text class="fig-sub" x="410" y="89">signs, grants, revokes</text>
+          <text class="fig-label" x="410" y="276">4 MiB CHUNKS</text>
+          <text class="fig-sub" x="410" y="299">each sealed alone</text>
+          <text class="fig-label" x="410" y="394">YOUR STORAGE</text>
+          <text class="fig-sub" x="410" y="417">R2 bucket or disk</text>
+        </g>
+      </svg>
+      <svg class="hero-svg-phone" viewBox="0 0 362 252" role="img" aria-labelledby="hero-fig-title-m">
+        <title id="hero-fig-title-m">A diagram of hAppBucket: your Holochain key signs for a bucket built from encrypted 4 MiB chunks, which rests on storage you own.</title>
+        <g transform="translate(-25.6 -14) scale(0.6)">
+        <path class="fig-body" d="M56 150H336V190H316L308.7 230H83.3L76 190H56ZM86.9 250H305.1L294.2 310H97.8ZM101.5 330H290.5L279.6 390H112.4Z"/>
+        <g class="fig-cuts"><rect x="106.7" y="189" width="4" height="42"/><rect x="135.8" y="189" width="4" height="42"/><rect x="164.9" y="189" width="4" height="42"/><rect x="194" y="189" width="4" height="42"/><rect x="223.1" y="189" width="4" height="42"/><rect x="252.2" y="189" width="4" height="42"/><rect x="281.3" y="189" width="4" height="42"/><rect x="120" y="249" width="4" height="62"/><rect x="149.6" y="249" width="4" height="62"/><rect x="179.2" y="249" width="4" height="62"/><rect x="208.8" y="249" width="4" height="62"/><rect x="238.4" y="249" width="4" height="62"/><rect x="268" y="249" width="4" height="62"/><rect x="134.6" y="329" width="4" height="62"/><rect x="164.3" y="329" width="4" height="62"/><rect x="194" y="329" width="4" height="62"/><rect x="223.7" y="329" width="4" height="62"/><rect x="253.4" y="329" width="4" height="62"/></g>
+        <g class="fig-seals"><rect x="95.7" y="196" width="5" height="5"/><rect x="124.8" y="196" width="5" height="5"/><rect x="153.9" y="196" width="5" height="5"/><rect x="183" y="196" width="5" height="5"/><rect x="212.1" y="196" width="5" height="5"/><rect x="241.2" y="196" width="5" height="5"/><rect x="270.3" y="196" width="5" height="5"/><rect x="305" y="196" width="5" height="5"/><rect x="109" y="256" width="5" height="5"/><rect x="138.6" y="256" width="5" height="5"/><rect x="168.2" y="256" width="5" height="5"/><rect x="197.8" y="256" width="5" height="5"/><rect x="227.4" y="256" width="5" height="5"/><rect x="257" y="256" width="5" height="5"/><rect x="294.1" y="256" width="5" height="5"/><rect x="123.6" y="336" width="5" height="5"/><rect x="153.3" y="336" width="5" height="5"/><rect x="183" y="336" width="5" height="5"/><rect x="212.7" y="336" width="5" height="5"/><rect x="242.4" y="336" width="5" height="5"/><rect x="279.5" y="336" width="5" height="5"/></g>
+        <path class="fig-key-solid" fill-rule="evenodd" d="M126 70a24 24 0 1 0 48 0a24 24 0 1 0-48 0ZM136 70a14 14 0 1 1 28 0a14 14 0 1 1-28 0Z"/><path class="fig-key-solid" d="M169 65H262V75H169ZM230 75H240V92H230ZM248 75H258V86H248Z"/>
+        <path class="fig-sign" d="M196 80V140"/><path class="fig-arrow" d="M196 148l-6-10h12z"/>
+        <path class="fig-ground-line" d="M40 398H352"/><path class="fig-ground-hatch" d="M52 398l-10 14M76 398l-10 14M100 398l-10 14M124 398l-10 14M148 398l-10 14M172 398l-10 14M196 398l-10 14M220 398l-10 14M244 398l-10 14M268 398l-10 14M292 398l-10 14M316 398l-10 14M340 398l-10 14"/>
+        </g>
+        <g class="fig-callouts">
+          <path class="fig-leader" d="M133.6 28H200M174.4 154H200M189.6 224.8H200"/>
+          <circle class="fig-balloon" cx="211" cy="28" r="11"/><text class="figp-num" x="211" y="33" text-anchor="middle">1</text>
+          <circle class="fig-balloon" cx="211" cy="154" r="11"/><text class="figp-num" x="211" y="159" text-anchor="middle">2</text>
+          <circle class="fig-balloon" cx="211" cy="224.8" r="11"/><text class="figp-num" x="211" y="229.8" text-anchor="middle">3</text>
+          <text class="figp-label" x="229" y="26">YOUR KEY</text>
+          <text class="figp-sub" x="229" y="43">signs and revokes</text>
+          <text class="figp-label" x="229" y="152">4 MiB CHUNKS</text>
+          <text class="figp-sub" x="229" y="169">each sealed alone</text>
+          <text class="figp-label" x="229" y="222.8">YOUR STORAGE</text>
+          <text class="figp-sub" x="229" y="239.8">R2 bucket or disk</text>
+        </g>
+      </svg>
+      <figcaption><span>1 bucket, 2 planes</span><span aria-hidden="true">01</span></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section" id="what" aria-labelledby="what-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow"><span class="eyebrow-num">01</span>What you run</p>
+      <h2 class="section-title" id="what-title">2 parts that run beside your own Holochain node.</h2>
+    </div>
+    <div class="parts">
+      <article class="part">
+        <p class="part-label">Part 1 · The Holochain app</p>
+        <p class="part-name"><code>happbucket.happ</code></p>
+        <p>A small Holochain app, or hApp, that you install on your node. It is designed to keep the index of your files, the wrapped encryption keys and the access grants in your own cell: your signed record on the node you run.</p>
+        <p class="fine">Built on holochain 0.7.1, hdk 0.7.1 and hdi 0.8.1.</p>
+      </article>
+      <article class="part">
+        <p class="part-label">Part 2 · The gateway command</p>
+        <p class="part-name"><code>happbucket</code></p>
+        <p>The program your apps and tools talk to. You start it next to your node, point any S3 SDK or tool at its address, and it answers as an S3 endpoint that keeps your files encrypted on storage you own.</p>
+        <p class="fine">Runs with Bun 1.2 or newer.</p>
+      </article>
+    </div>
+    <p class="parts-note"><span class="tag">Today</span> Part 2 runs on its own, in evaluation mode, with no Holochain node. Part 1 connects in milestone M2.</p>
+    <div class="answer">
+      <p class="answer-q">Do I add a library to my app?</p>
+      <p class="answer-a">No. Your app keeps the S3 SDK or tool it already uses and changes the endpoint URL and the access key (and path-style addressing, where the SDK asks for it).</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="who" aria-labelledby="who-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow"><span class="eyebrow-num">02</span>Who it is for</p>
+      <h2 class="section-title" id="who-title">3 kinds of people who keep files on Holochain.</h2>
+    </div>
+    <div class="audiences">
+      <article class="audience">
+        <h3 class="audience-title">hApp developers</h3>
+        <p>Upload and serve your app's files, photos and exports through the S3 SDK you already know, with access designed to follow your users' own keys.</p>
+<!-- REPO-ACCESS: private --><p class="tag">S3 gateway built · M1</p><!-- /REPO-ACCESS -->
+<!-- REPO-ACCESS: public
+        <p class="tag tag-build">Try the S3 side today</p>
+/REPO-ACCESS -->
+      </article>
+      <article class="audience">
+        <h3 class="audience-title">Self-hosters</h3>
+        <p>Run your own S3 endpoint for backups and archives, on your own server or in your own Cloudflare account, with every file encrypted before it is stored.</p>
+        <p class="tag tag-planned">rclone and restic · M3</p>
+      </article>
+      <article class="audience">
+        <h3 class="audience-title">Granis Personal</h3>
+        <p>The file layer Granis Personal is being built to carry on Holochain: the attachments, documents and media that sit beside a person's records.</p>
+        <p class="tag tag-planned">Integration · M4</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section section-recessed" id="try" aria-labelledby="try-title">
+  <div class="wrap split split-even">
+    <div class="split-head">
+      <p class="eyebrow"><span class="eyebrow-num">03</span>The first 2 minutes</p>
+      <h2 class="section-title" id="try-title"><!-- REPO-ACCESS: private -->What your first 2&nbsp;minutes will look&nbsp;like.<!-- /REPO-ACCESS -->
+<!-- REPO-ACCESS: public
+Run it on your own machine&nbsp;today.
+/REPO-ACCESS --></h2>
+      <p class="body-lg">Install with Bun, make a throwaway access key and start the gateway. Then the AWS CLI or Bun's S3 client can create a bucket, upload, list and read back.</p>
+      <p><a class="link-arrow" href="/start">Every step, with AWS CLI and Bun examples</a></p>
+    </div>
+    <div class="split-body try-body prose">
+<!-- REPO-ACCESS: private -->
+      <p class="callout callout-note">The source opens on GitHub with the first public preview. <a href="https://github.com/Granis-AI" target="_blank" rel="noopener">Follow the organisation</a> to see it land.</p>
+<pre class="cmd"><code>bun install
+export AWS_ACCESS_KEY_ID="dev-$(openssl rand -hex 4)"
+export AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 20)"
+bun run happbucket dev &amp;
+<span class="tok-c"># hAppBucket 0.1.0 is serving S3 at http://127.0.0.1:9000</span></code></pre>
+<!-- /REPO-ACCESS -->
+<!-- REPO-ACCESS: public
+<pre class="cmd"><code>git clone https://github.com/Granis-AI/happbucket &amp;&amp; cd happbucket
+bun install
+export AWS_ACCESS_KEY_ID="dev-$(openssl rand -hex 4)"
+export AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 20)"
+bun run happbucket dev &amp;
+<span class="tok-c"># hAppBucket 0.1.0 is serving S3 at http://127.0.0.1:9000</span></code></pre>
+/REPO-ACCESS -->
+      <p class="eval-note"><span class="tag">Evaluation mode</span> Every start is a clean slate: the index lives in memory and each start uses a fresh encryption key. Keeping the index in your own Holochain cell is milestone M2.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section-steps" id="how" aria-labelledby="how-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow"><span class="eyebrow-num">04</span>How it works</p>
+      <h2 class="section-title" id="how-title">Every file takes 3 steps from your app to your storage.</h2>
+    </div>
+    <ol class="steps">
+      <li class="step">
+        <svg class="step-glyph" viewBox="0 0 96 64" aria-hidden="true" focusable="false">
+          <path class="glyph-ink" fill-rule="evenodd" d="M14 18a12 12 0 1 0 24 0a12 12 0 1 0-24 0ZM18 18a8 8 0 1 1 16 0a8 8 0 1 1-16 0Z"/>
+          <path class="glyph-ink" d="M36 16H80V20H36ZM64 20H68V28H64ZM74 20H78V24H74Z"/>
+          <path class="glyph-ink-dash" d="M48 23V40"/>
+          <path class="glyph-ink" d="M48 46l-4-6h8z"/>
+          <rect class="glyph-signal" x="16" y="48" width="64" height="10" rx="2"/>
+        </svg>
+        <p class="step-num">Step 1</p>
+        <h3 class="step-title">Sign &amp; control in Holochain</h3>
+        <p>hAppBucket is designed so your Holochain key signs each upload and delete and holds the list of who may read or write. In local tests, a revoked key's next request is refused.</p>
+      </li>
+      <li class="step">
+        <svg class="step-glyph" viewBox="0 0 96 64" aria-hidden="true" focusable="false">
+          <rect class="glyph-signal" x="4" y="20" width="18" height="28" rx="2"/>
+          <rect class="glyph-signal" x="27" y="20" width="18" height="28" rx="2"/>
+          <rect class="glyph-signal" x="50" y="20" width="18" height="28" rx="2"/>
+          <rect class="glyph-signal" x="73" y="20" width="18" height="28" rx="2"/>
+          <rect class="glyph-ink" x="15" y="24" width="4" height="4"/>
+          <rect class="glyph-ink" x="38" y="24" width="4" height="4"/>
+          <rect class="glyph-ink" x="61" y="24" width="4" height="4"/>
+          <rect class="glyph-ink" x="84" y="24" width="4" height="4"/>
+        </svg>
+        <p class="step-num">Step 2</p>
+        <h3 class="step-title">Encrypt in 4&nbsp;MiB chunks</h3>
+        <p>Each file is sealed in 4&nbsp;MiB pieces (about 4&nbsp;MB), each with its own derived key and tamper check, so a video player or backup tool reads only the pieces it needs.</p>
+      </li>
+      <li class="step">
+        <svg class="step-glyph" viewBox="0 0 96 64" aria-hidden="true" focusable="false">
+          <rect class="glyph-signal" x="18" y="10" width="60" height="10" rx="2"/>
+          <rect class="glyph-signal" x="18" y="24" width="60" height="10" rx="2"/>
+          <rect class="glyph-signal" x="18" y="38" width="60" height="10" rx="2"/>
+          <rect class="glyph-ink" x="8" y="52" width="80" height="4"/>
+          <path class="glyph-ink-thin" d="M16 56l-5 7M28 56l-5 7M40 56l-5 7M52 56l-5 7M64 56l-5 7M76 56l-5 7M88 56l-5 7"/>
+        </svg>
+        <p class="step-num">Step 3</p>
+        <h3 class="step-title">Store on your disk or R2</h3>
+        <p>The sealed chunks go to your own disk now, written as 1&nbsp;file per object, and to your own Cloudflare R2 bucket from milestone M2. Deleting a file removes them, so the space comes straight back.</p>
+      </li>
+    </ol>
+    <p class="section-more"><a class="link-arrow" href="/how-it-works#architecture">Read the full architecture</a></p>
+  </div>
+</section>
+
+<section class="section" id="run" aria-labelledby="run-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow"><span class="eyebrow-num">05</span>Where it runs</p>
+      <h2 class="section-title" id="run-title">On a server you run, or in your own Cloudflare account.</h2>
+    </div>
+    <div class="deploy-grid">
+      <article class="deploy-card">
+        <p class="tag tag-build">In active build</p>
+        <h3 class="deploy-title">Your own Linux server or Docker host</h3>
+        <p>hAppBucket is designed to run next to your Holochain node on any Linux machine. The encrypted chunks live on that machine's disk, and nothing depends on a cloud account.</p>
+        <dl class="spec-list">
+          <div><dt>Files live</dt><dd>On your server's disk</dd></div>
+          <div><dt>Holochain node</dt><dd>On the same server</dd></div>
+          <div><dt>Status</dt><dd>The gateway runs in evaluation mode today; <a href="/start">Get started</a> shows every step. A live Holochain node connects in M2; a Docker image ships with v0.1.0.</dd></div>
+        </dl>
+      </article>
+      <article class="deploy-card">
+        <p class="tag tag-planned">Planned · M2</p>
+        <h3 class="deploy-title">1-click into your own Cloudflare account</h3>
+        <p>The 1-click deploy will set up the gateway, a small Holochain node that sleeps when idle, and an R2 bucket, all inside your own Cloudflare account and billed to you by Cloudflare.</p>
+        <dl class="spec-list">
+          <div><dt>Files live</dt><dd>In R2, in your account</dd></div>
+          <div><dt>Holochain node</dt><dd>A container that will wake for writes</dd></div>
+          <div><dt>Estimated cost</dt><dd>About $5.50&#8288;–&#8288;$7/mo: the $5/mo Workers plan, container time only while active, and R2 with free egress</dd></div>
+        </dl>
+      </article>
+    </div>
+
+  </div>
+</section>
+
+<section class="section" id="granis" aria-labelledby="granis-title">
+  <div class="wrap split split-even">
+    <div class="split-head">
+      <p class="eyebrow"><span class="eyebrow-num">06</span>Why Granis built this</p>
+      <h2 class="section-title" id="granis-title"><span class="line">Granis Personal needs a file layer on&nbsp;Holochain.</span> <span class="line">hAppBucket is being built as&nbsp;it.</span></h2>
+      <p class="body-lg">Granis is central intelligence for your life and business. Granis Personal keeps a person's working record in storage that person controls. Its first storage was a private Google Drive folder.</p>
+      <p>Since 1 Nov 2026 Granis Personal also runs on Holochain, on the founder's own node. There the record lives as private entries on the person's own source chain, the signed log of everything they write, signed by their own key and reached only through a grant they can revoke.</p>
+      <p>Chat, tasks, finance, documents and health records reached parity with Google Drive on Holochain. Files were the gap: a single file topped out at 17&nbsp;MiB, a range read pulled the whole file, there were no signed links to share, and deleting a file freed 0&nbsp;bytes.</p>
+    </div>
+    <div class="split-body story">
+      <p>hAppBucket is being built as the file layer that closes that gap, and milestone M4 will carry Granis Personal's files on it. It is a general component with 0&nbsp;Granis logic inside, so any hApp can use it the same way. This covers Granis Personal only: Granis Business runs on different storage.</p>
+      <ul class="family">
+        <li class="family-lead">
+          <a class="family-link" href="https://granis.ai/holochain?utm_source=happbucket&amp;pathway=holochain">
+            <span class="family-name">Granis Personal on Holochain</span>
+            <span class="family-desc">Granis Personal's Holochain path, running on the founder's own node since 1 Nov 2026. hAppBucket is being built as its file layer (M4).</span>
+            <span class="family-host">granis.ai/holochain</span>
+          </a>
+        </li>
+        <li>
+          <a class="family-link" href="https://happradar.com">
+            <span class="family-name">hAppRadar</span>
+            <span class="family-desc">The independent record of Holochain projects, built from public evidence. A project appears there once its source is public.</span>
+            <span class="family-host">happradar.com</span>
+          </a>
+        </li>
+        <li>
+          <a class="family-link" href="https://happauth.com">
+            <span class="family-name">hAppAuth</span>
+            <span class="family-desc">A single sign-in across Holochain apps, with people holding their own keys.</span>
+            <span class="family-host">happauth.com</span>
+          </a>
+        </li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="section section-status" id="status" aria-labelledby="status-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow"><span class="eyebrow-num">07</span>Status</p>
+      <h2 class="section-title" id="status-title">Where the build stands on 27 Nov 2026.</h2>
+    </div>
+      <ol class="rail">
+        <li class="rail-cell rail-done"><span class="rail-id">M0</span><span class="rail-name">Holochain app package</span><span class="rail-state">Achieved</span></li>
+        <li class="rail-cell rail-built"><span class="rail-id">M1</span><span class="rail-name">S3 gateway core</span><span class="rail-state">Built, verified locally</span></li>
+        <li class="rail-cell"><span class="rail-id">M2</span><span class="rail-name">Live node, R2 and Cloudflare package</span><span class="rail-state">Next</span></li>
+        <li class="rail-cell"><span class="rail-id">M3</span><span class="rail-name">rclone and restic testing</span><span class="rail-state">Planned</span></li>
+        <li class="rail-cell"><span class="rail-id">M4</span><span class="rail-name">Granis Personal integration</span><span class="rail-state">Planned</span></li>
+        <li class="rail-cell"><span class="rail-id">M5</span><span class="rail-name">Open-source release v0.1.0</span><span class="rail-state">Planned</span></li>
+      </ol>
+    <p class="section-more"><a class="link-arrow" href="/how-it-works#status">What each milestone proves</a></p>
+  </div>
+</section>
+
+<section class="section section-next" aria-labelledby="next-title">
+  <div class="wrap">
+    <h2 class="visually-hidden" id="next-title">Go deeper</h2>
+    <div class="next-grid">
+      <a class="next-card" href="/start">
+        <span class="next-kicker">Start here</span>
+        <span class="next-title">Get started</span>
+        <span class="next-desc">Every step to run the gateway on your machine and use it from the AWS CLI or Bun, with an honest list of what evaluation mode leaves out.</span>
+      </a>
+      <a class="next-card" href="/how-it-works">
+        <span class="next-kicker">For builders</span>
+        <span class="next-title">How it works</span>
+        <span class="next-desc">The 2 storage modes, the S3 operations it speaks, the encryption format, every measurement and the build status.</span>
+      </a>
+    </div>
+  </div>
+</section>

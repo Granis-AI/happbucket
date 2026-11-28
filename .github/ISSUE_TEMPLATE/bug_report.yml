@@ -1,0 +1,35 @@
+name: Bug report
+description: Something does not work as the README or happbucket.com says it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Security problems are reported privately through the Security tab, never here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The exact command or request, and what came back. Remove any keys or secrets first.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: hAppBucket commit or version
+      placeholder: output of `git rev-parse --short HEAD`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "macOS 15 / Ubuntu 24.04, Bun 1.2.x, AWS CLI 2.x or other S3 client"
+    validations:
+      required: true

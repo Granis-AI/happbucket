@@ -1,0 +1,3 @@
+[target.wasm32-unknown-unknown]
+# Matches Holochain 0.7.x host randomness requirements.
+rustflags = ["-C", "link-arg=--import-undefined", "--cfg", "getrandom_backend=\"custom\""]

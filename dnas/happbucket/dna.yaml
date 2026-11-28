@@ -1,0 +1,14 @@
+manifest_version: "0"
+name: happbucket
+integrity:
+  network_seed: null
+  properties: null
+  zomes:
+    - name: happbucket_integrity
+      path: ./wasm/happbucket_integrity.wasm
+coordinator:
+  zomes:
+    - name: happbucket
+      path: ./wasm/happbucket.wasm
+      dependencies:
+        - name: happbucket_integrity

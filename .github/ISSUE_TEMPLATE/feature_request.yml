@@ -1,0 +1,16 @@
+name: Feature or S3 compatibility request
+description: An S3 operation, tool or behaviour you need
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you are trying to do
+      description: The tool or SDK you use and the job you need it to do.
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: The request or behaviour involved
+      description: For S3 compatibility, the exact operation or request your tool sends.

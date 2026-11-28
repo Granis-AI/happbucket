@@ -1,0 +1,24 @@
+# Dependabot keeps dependencies current and opens security fixes. It is a GitHub service
+# configured by this file; it adds no workflow to the repository.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      dev-tooling:
+        dependency-type: development
+    ignore:
+      # Pinned to the Holochain release this project targets; moved deliberately, never by a bot.
+      - dependency-name: "@holochain/client"
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: hdk
+      - dependency-name: hdi
+      - dependency-name: holochain_serialized_bytes

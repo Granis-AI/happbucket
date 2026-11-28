@@ -1,0 +1,8 @@
+{
+  "holochain": "0.7.1",
+  "hdk": "0.7.1",
+  "hdi": "0.8.1",
+  "holochain_client": "0.21.1",
+  "holochain_cli": "0.7.0",
+  "rustToolchain": "1.94.0"
+}

@@ -1,0 +1,22 @@
+node_modules/
+target/
+.wrangler/
+dist/
+build/
+.env
+.env.*
+.DS_Store
+.tmp/
+*.happ
+*.dna
+*.wasm
+/artifacts/
+/reports/
+
+# Private project material lives in a separate repository checked out at internal/.
+/internal/
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/docs
+/dev-service.yaml

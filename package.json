@@ -1,0 +1,31 @@
+{
+  "name": "happbucket",
+  "version": "0.1.0",
+  "description": "S3-compatible object storage anchored to a Holochain cell, built by Granis AI",
+  "license": "MIT OR Apache-2.0",
+  "homepage": "https://happbucket.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Granis-AI/happbucket.git"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:site": "bun site/build.ts",
+    "build:zomes": "bun run scripts/build-zomes.ts",
+    "check:quickstart": "bash scripts/quickstart-check.sh",
+    "happbucket": "bun src/cli.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@holochain/client": "0.21.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "typescript": "^5.7.0"
+  },
+  "bin": {
+    "happbucket": "src/cli.ts"
+  }
+}

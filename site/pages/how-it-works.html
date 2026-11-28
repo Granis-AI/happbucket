@@ -1,0 +1,498 @@
+<!--
+title: How hAppBucket works · Architecture, S3 surface and build status
+description: The dual-mode design, the S3 operations hAppBucket speaks, its chunked encryption format, measurements from Cloudflare containers, and an honest milestone status as of 27 Nov 2026.
+-->
+<header class="page-head">
+  <div class="wrap">
+    <p class="tape"><span>For builders</span><span>Status 27 Nov 2026</span></p>
+    <h1 class="page-title">How hAppBucket splits custody from bytes</h1>
+    <p class="page-lede">A small Holochain cell holds the rules, the signatures and the index of every file. A pluggable blob store holds the encrypted chunks. Standard S3 clients talk to the gateway that sits between them. <a href="/start">Get started</a> has every step to run it.</p>
+  </div>
+</header>
+
+<div class="wrap doc">
+  <nav class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <ol>
+      <li><a href="#architecture">Architecture</a></li>
+      <li><a href="#modes">Storage modes</a></li>
+      <li><a href="#encryption">Encryption and range reads</a></li>
+      <li><a href="#s3">S3 compatibility</a></li>
+      <li><a href="#deploy">Where it runs</a></li>
+      <li><a href="#measurements">Measurements</a></li>
+      <li><a href="#status">Build status</a></li>
+      <li><a href="#pin">Pinned build</a></li>
+    </ol>
+  </nav>
+
+  <div class="doc-main prose">
+    <section class="doc-section" id="architecture" aria-labelledby="architecture-title">
+      <p class="eyebrow"><span class="eyebrow-num">01</span>Architecture</p>
+      <h2 id="architecture-title">Every request is checked first, then split between 2 stores.</h2>
+      <p>The gateway verifies the S3 signature before anything else happens. Rules and records then go to the Holochain cell, your own signed record inside the hAppBucket hApp (a Holochain app), which is the source of truth for who owns what and who may touch it. File bytes go to the blob store as encrypted chunks, so that store can live in your Cloudflare R2 bucket or on a local disk without ever seeing plaintext.</p>
+      <figure class="diagram diagram-dual">
+        <svg class="diagram-wide" viewBox="0 0 680 340" role="img" aria-labelledby="arch-title">
+          <title id="arch-title">S3 clients send requests over HTTPS to the hAppBucket gateway. The gateway records manifests and grants in the Holochain cell and writes encrypted chunks to the blob store.</title>
+          <rect class="d-box-muted" x="10" y="120" width="150" height="104" rx="4"/>
+          <text class="d-text-strong" x="26" y="148" font-size="15">S3 clients</text>
+          <text class="d-text-muted d-mono" x="26" y="174" font-size="13">AWS CLI, Bun.s3</text>
+          <text class="d-text-muted d-mono" x="26" y="196" font-size="13">rclone, restic</text>
+          <path class="d-line" d="M160 172H205"/>
+          <path class="d-arrow" d="M214 172l-9-5v10z"/>
+          <text class="d-text-muted" x="187" y="160" font-size="13" text-anchor="middle">HTTPS</text>
+
+          <rect class="d-box-accent" x="214" y="100" width="186" height="144" rx="4"/>
+          <text class="d-text-on-accent" x="230" y="130" font-size="15" font-weight="700">hAppBucket gateway</text>
+          <text class="d-text-on-accent d-mono" x="230" y="164" font-size="13">SigV4 check</text>
+          <text class="d-text-on-accent d-mono" x="230" y="186" font-size="13">4 MiB AES-GCM codec</text>
+          <text class="d-text-on-accent d-mono" x="230" y="208" font-size="13">S3 router</text>
+
+          <path class="d-line" d="M400 128H428V90H501"/>
+          <path class="d-arrow" d="M510 90l-9-5v10z"/>
+          <text class="d-text-muted" x="436" y="114" font-size="13">manifests,</text>
+          <text class="d-text-muted" x="436" y="130" font-size="13">grants</text>
+
+          <path class="d-line-accent" d="M400 214H428V262H500"/>
+          <path class="d-arrow-accent" d="M510 262l-9-5v10z"/>
+          <text class="d-text-muted" x="436" y="232" font-size="13">encrypted</text>
+          <text class="d-text-muted" x="436" y="248" font-size="13">chunks</text>
+
+          <rect class="d-box" x="510" y="10" width="160" height="160" rx="4"/>
+          <text class="d-text-strong" x="526" y="38" font-size="15">Holochain cell</text>
+          <text class="d-text-muted d-mono" x="526" y="62" font-size="13">BucketMeta</text>
+          <text class="d-text-muted d-mono" x="526" y="82" font-size="13">ObjectManifest</text>
+          <text class="d-text-muted d-mono" x="526" y="102" font-size="13">CapGrant</text>
+          <text class="d-text-muted d-mono" x="526" y="122" font-size="13">GrantRevocation</text>
+          <text class="d-text" x="526" y="154" font-size="13">signed by your key</text>
+
+          <rect class="d-box" x="510" y="192" width="160" height="138" rx="4"/>
+          <text class="d-text-strong" x="526" y="220" font-size="15">Blob store</text>
+          <text class="d-text-muted" x="526" y="242" font-size="13">R2 or local disk</text>
+          <rect class="d-chunk" x="526" y="256" width="28" height="36" rx="2"/>
+          <rect class="d-chunk" x="560" y="256" width="28" height="36" rx="2"/>
+          <rect class="d-chunk" x="594" y="256" width="28" height="36" rx="2"/>
+          <rect class="d-chunk" x="628" y="256" width="28" height="36" rx="2"/>
+          <text class="d-text-muted" x="526" y="316" font-size="13">ciphertext only</text>
+        </svg>
+        <svg class="diagram-phone" viewBox="0 0 340 386" role="img" aria-labelledby="arch-title-m">
+          <title id="arch-title-m">S3 clients send requests over HTTPS to the hAppBucket gateway. The gateway records manifests and grants in the Holochain cell and writes encrypted chunks to the blob store.</title>
+          <rect class="d-box-muted" x="10" y="10" width="320" height="58" rx="4"/>
+          <text class="d-text-strong" x="26" y="34" font-size="15">S3 clients</text>
+          <text class="d-text-muted d-mono" x="26" y="56" font-size="13">AWS CLI, Bun.s3, rclone, restic</text>
+          <path class="d-line" d="M170 68V91"/>
+          <path class="d-arrow" d="M170 100l-5-9h10z"/>
+          <text class="d-text-muted" x="180" y="88" font-size="13">HTTPS</text>
+
+          <rect class="d-box-accent" x="10" y="100" width="320" height="98" rx="4"/>
+          <text class="d-text-on-accent" x="26" y="126" font-size="15" font-weight="700">hAppBucket gateway</text>
+          <text class="d-text-on-accent d-mono" x="26" y="150" font-size="13">SigV4 check</text>
+          <text class="d-text-on-accent d-mono" x="26" y="169" font-size="13">4 MiB AES-GCM codec</text>
+          <text class="d-text-on-accent d-mono" x="26" y="188" font-size="13">S3 router</text>
+
+          <path class="d-line" d="M88 198V227"/>
+          <path class="d-arrow" d="M88 236l-5-9h10z"/>
+          <path class="d-line-accent" d="M252 198V226"/>
+          <path class="d-arrow-accent" d="M252 236l-5-9h10z"/>
+
+          <rect class="d-box" x="10" y="236" width="155" height="140" rx="4"/>
+          <text class="d-text-strong" x="24" y="260" font-size="15">Holochain cell</text>
+          <text class="d-text-muted d-mono" x="24" y="284" font-size="13">BucketMeta</text>
+          <text class="d-text-muted d-mono" x="24" y="302" font-size="13">ObjectManifest</text>
+          <text class="d-text-muted d-mono" x="24" y="320" font-size="13">CapGrant</text>
+          <text class="d-text-muted d-mono" x="24" y="338" font-size="13">GrantRevocation</text>
+          <text class="d-text" x="24" y="364" font-size="13">signed by your key</text>
+
+          <rect class="d-box" x="175" y="236" width="155" height="140" rx="4"/>
+          <text class="d-text-strong" x="189" y="260" font-size="15">Blob store</text>
+          <text class="d-text-muted" x="189" y="282" font-size="13">R2 or local disk</text>
+          <rect class="d-chunk" x="189" y="298" width="24" height="34" rx="2"/>
+          <rect class="d-chunk" x="219" y="298" width="24" height="34" rx="2"/>
+          <rect class="d-chunk" x="249" y="298" width="24" height="34" rx="2"/>
+          <rect class="d-chunk" x="279" y="298" width="24" height="34" rx="2"/>
+          <text class="d-text-muted" x="189" y="364" font-size="13">ciphertext only</text>
+        </svg>
+        <figcaption>Mode B, the primary design. Ink paths carry custody; orange paths carry bytes.</figcaption>
+      </figure>
+
+      <h3>What the Holochain cell holds</h3>
+      <ul>
+        <li><code>BucketMeta</code>: bucket policy, versioning and retention defaults.</li>
+        <li><code>ObjectManifest</code>, 1 private entry per object version: bucket, key, version ID, ETag, size, plaintext SHA-256, BLAKE3 root, content type, blob reference, chunk size, the wrapped data key and a timestamp.</li>
+        <li>Capability grants tagged <code>happbucket-s3</code>, and <code>GrantRevocation</code> entries.</li>
+      </ul>
+      <p>Every mutation (an upload, a delete, or creating or completing a multipart upload) is designed to run through a valid capability grant and be signed by your Ed25519 key, held in your own lair keystore. Because the cell stores manifests rather than file bytes, it is designed to stay around 20&#8288;–&#8288;50&nbsp;MB even with 100+&nbsp;GB stored.</p>
+
+      <h3>What the blob store holds</h3>
+      <p>Ciphertext only: each object as a series of 4&nbsp;MiB encrypted chunks under a content reference. The store needs no keys and no permissions of its own. Blob drivers are pluggable: local disk in the M1 core, Cloudflare R2 in M2, and a reserved hook for iroh-blobs.</p>
+    </section>
+
+    <section class="doc-section" id="modes" aria-labelledby="modes-title">
+      <p class="eyebrow"><span class="eyebrow-num">02</span>Storage modes</p>
+      <h2 id="modes-title">Anchored storage for large data, a pure chain vault for small.</h2>
+      <p>Mode B is the primary design. Mode A serves people who want everything inside Holochain and keep the vault small.</p>
+      <div class="mode-grid">
+        <div class="mode-card mode-card-primary">
+          <p class="tag tag-build">Primary</p>
+          <h3>Mode B: <span class="nowrap">Holochain-anchored</span> S3</h3>
+          <p>The cell holds manifests and grants. Encrypted 4&nbsp;MiB chunks live in R2 or on local disk. Built for multi-GB buckets.</p>
+          <ul>
+            <li>Delete frees the chunks' space right away</li>
+            <li>The cell stays small, so cold starts stay short</li>
+            <li>Range reads fetch only the chunks they need</li>
+          </ul>
+        </div>
+        <div class="mode-card">
+          <p class="tag">Under 500&nbsp;MiB</p>
+          <h3>Mode A: pure chain vault</h3>
+          <p>Objects are stored as private <code>ObjectPart</code> entries of up to 1&nbsp;MiB inside the Holochain cell, with no external blob store.</p>
+          <ul>
+            <li>Range reads fetch only the intersecting 1&nbsp;MiB parts</li>
+            <li>Suited to small vaults and configuration bundles</li>
+            <li>Space returns when a whole epoch clone cell retires</li>
+          </ul>
+        </div>
+      </div>
+      <div class="table-wrap table-stack">
+        <table>
+          <thead>
+            <tr><th>Property</th><th>Mode B</th><th>Mode A</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>File bytes live</td><td data-label="Mode B">In R2 or on local disk, encrypted</td><td data-label="Mode A">Inside the Holochain cell</td></tr>
+            <tr><td>Recommended size</td><td data-label="Mode B">Multi-GB</td><td data-label="Mode A">Under 500&nbsp;MiB in total</td></tr>
+            <tr><td>Delete reclaims space</td><td data-label="Mode B">Immediately, by reference count</td><td data-label="Mode A">When an epoch clone cell is retired</td></tr>
+            <tr><td>External store</td><td data-label="Mode B">Required</td><td data-label="Mode A">None</td></tr>
+            <tr><td>Status</td><td data-label="Mode B">Gateway core built and verified locally (M1)</td><td data-label="Mode A">Zome functions built (M0); benchmark in M3</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="doc-section" id="encryption" aria-labelledby="encryption-title">
+      <p class="eyebrow"><span class="eyebrow-num">03</span>Encryption and range reads</p>
+      <h2 id="encryption-title">Every object is sealed in 4&nbsp;MiB chunks, so a range read touches only what it asks for.</h2>
+      <p>hAppBucket's chunk format, HBK1, encrypts each 4&nbsp;MiB chunk with AES-256-GCM under its own subkey, derived with HKDF-SHA256 from the object key and the chunk index. Every chunk carries an independent nonce and its own authentication tag.</p>
+      <figure class="diagram diagram-dual">
+        <svg class="diagram-wide" viewBox="0 0 640 222" role="img" aria-labelledby="range-title">
+          <title id="range-title">A 22 MiB object stored as 5 full chunks and 1 partial chunk of 2 MiB. A range request for bytes 9,000,000 to 13,000,000 fetches, verifies and decrypts chunks 2 and 3 only.</title>
+          <text class="d-text d-mono" x="282" y="24" font-size="13" text-anchor="middle">Range: bytes=9000000-13000000</text>
+          <path class="d-line-accent" d="M234 48V38H329.5V48"/>
+          <rect class="d-box-muted" x="20" y="60" width="96" height="64" rx="3"/>
+          <rect class="d-box-muted" x="120" y="60" width="96" height="64" rx="3"/>
+          <rect class="d-box-accent" x="220" y="60" width="96" height="64" rx="3"/>
+          <rect class="d-box-accent" x="320" y="60" width="96" height="64" rx="3"/>
+          <rect class="d-box-muted" x="420" y="60" width="96" height="64" rx="3"/>
+          <rect class="d-box-muted" x="520" y="60" width="60" height="64" rx="3"/>
+          <text class="d-text d-mono" x="32" y="87" font-size="13">chunk 0</text>
+          <text class="d-text d-mono" x="132" y="87" font-size="13">chunk 1</text>
+          <text class="d-text-on-accent d-mono" x="232" y="87" font-size="13">chunk 2</text>
+          <text class="d-text-on-accent d-mono" x="332" y="87" font-size="13">chunk 3</text>
+          <text class="d-text d-mono" x="432" y="87" font-size="13">chunk 4</text>
+          <text class="d-text d-mono" x="550" y="87" font-size="12" text-anchor="middle">chunk 5</text>
+          <text class="d-text-muted" x="32" y="110" font-size="13">4 MiB</text>
+          <text class="d-text-muted" x="132" y="110" font-size="13">4 MiB</text>
+          <text class="d-text-on-accent" x="232" y="110" font-size="13">4 MiB</text>
+          <text class="d-text-on-accent" x="332" y="110" font-size="13">4 MiB</text>
+          <text class="d-text-muted" x="432" y="110" font-size="13">4 MiB</text>
+          <text class="d-text-muted" x="532" y="110" font-size="13">2 MiB</text>
+          <path class="d-line" d="M220 136V146H416V136"/>
+          <text class="d-text-strong" x="318" y="170" font-size="14" text-anchor="middle">fetched, verified, decrypted</text>
+          <text class="d-text-muted" x="118" y="170" font-size="13" text-anchor="middle">not read</text>
+          <text class="d-text-muted" x="500" y="170" font-size="13" text-anchor="middle">not read</text>
+          <text class="d-text-muted" x="20" y="208" font-size="13">22 MiB object: 5 full chunks and 1 partial chunk, each with its own nonce and tag</text>
+        </svg>
+        <svg class="diagram-phone" viewBox="0 0 340 300" role="img" aria-labelledby="range-title-m">
+          <title id="range-title-m">A 22 MiB object stored as 5 full chunks and 1 partial chunk of 2 MiB. A range request for bytes 9,000,000 to 13,000,000 fetches, verifies and decrypts chunks 2 and 3 only.</title>
+          <text class="d-text d-mono" x="10" y="20" font-size="13">Range: bytes=9000000-13000000</text>
+          <rect class="d-box-muted" x="10" y="36" width="200" height="30" rx="3"/>
+          <rect class="d-box-muted" x="10" y="72" width="200" height="30" rx="3"/>
+          <rect class="d-box-accent" x="10" y="108" width="200" height="30" rx="3"/>
+          <rect class="d-box-accent" x="10" y="144" width="200" height="30" rx="3"/>
+          <rect class="d-box-muted" x="10" y="180" width="200" height="30" rx="3"/>
+          <rect class="d-box-muted" x="10" y="216" width="120" height="30" rx="3"/>
+          <text class="d-text d-mono" x="22" y="56" font-size="13">chunk 0</text>
+          <text class="d-text d-mono" x="22" y="92" font-size="13">chunk 1</text>
+          <text class="d-text-on-accent d-mono" x="22" y="128" font-size="13">chunk 2</text>
+          <text class="d-text-on-accent d-mono" x="22" y="164" font-size="13">chunk 3</text>
+          <text class="d-text d-mono" x="22" y="200" font-size="13">chunk 4</text>
+          <text class="d-text d-mono" x="22" y="236" font-size="13">chunk 5</text>
+          <text class="d-text-muted" x="198" y="56" font-size="13" text-anchor="end">4 MiB</text>
+          <text class="d-text-muted" x="198" y="92" font-size="13" text-anchor="end">4 MiB</text>
+          <text class="d-text-on-accent" x="198" y="128" font-size="13" text-anchor="end">4 MiB</text>
+          <text class="d-text-on-accent" x="198" y="164" font-size="13" text-anchor="end">4 MiB</text>
+          <text class="d-text-muted" x="198" y="200" font-size="13" text-anchor="end">4 MiB</text>
+          <text class="d-text-muted" x="122" y="236" font-size="13" text-anchor="end">2 MiB</text>
+          <path class="d-line-accent" d="M216 108H224V174H216"/>
+          <text class="d-text-strong" x="234" y="128" font-size="13">fetched,</text>
+          <text class="d-text-strong" x="234" y="146" font-size="13">verified,</text>
+          <text class="d-text-strong" x="234" y="164" font-size="13">decrypted</text>
+          <text class="d-text-muted" x="234" y="74" font-size="13">not read</text>
+          <text class="d-text-muted" x="234" y="218" font-size="13">not read</text>
+          <text class="d-text-muted" x="10" y="274" font-size="13">22 MiB object: 5 full chunks and 1 partial,</text>
+          <text class="d-text-muted" x="10" y="292" font-size="13">each with its own nonce and tag</text>
+        </svg>
+        <figcaption>A range request maps to whole chunks; the gateway trims the edges after decryption.</figcaption>
+      </figure>
+      <p>A request with <code>Range: bytes=X-Y</code> maps to chunks <code>floor(X / 4 MiB)</code> through <code>floor(Y / 4 MiB)</code>. The gateway fetches only those chunks, verifies and decrypts each, trims the edges and answers <code>206 Partial Content</code> with a <code>Content-Range</code> header. A changed bit in any ciphertext, tag, nonce or key stops the read with an error, so a reader only ever receives verified bytes.</p>
+      <p>The manifest also records a plaintext SHA-256 and a BLAKE3 root for the whole object. The local test suite checks cross-chunk range reads, tamper detection on every chunk field, and BLAKE3 against the official test vectors.</p>
+    </section>
+
+    <section class="doc-section" id="s3" aria-labelledby="s3-title">
+      <p class="eyebrow"><span class="eyebrow-num">04</span>S3 compatibility</p>
+      <h2 id="s3-title">The S3 operations it speaks.</h2>
+      <p>Path-style S3 over HTTPS, <code class="code-wrap">https://&lt;endpoint&gt;/&lt;bucket&gt;/&lt;key&gt;</code>. Every operation below is implemented in the M1 gateway core. Its local tests cover uploads, full and range downloads, deletes, listing, multipart uploads, presigned URLs and revocation.</p>
+      <div class="table-wrap table-stack">
+        <table>
+          <thead>
+            <tr><th>Operation</th><th>Request</th><th>Result</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Create a bucket</td><td data-label="Request"><code>PUT /&lt;bucket&gt;</code></td><td data-label="Result">Bucket recorded in the cell</td></tr>
+            <tr><td>Check</td><td data-label="Request"><code>HEAD /&lt;bucket&gt;</code>, <code>HEAD /&lt;bucket&gt;/&lt;key&gt;</code></td><td data-label="Result">Headers only</td></tr>
+            <tr><td>Upload</td><td data-label="Request"><code>PUT /&lt;bucket&gt;/&lt;key&gt;</code></td><td data-label="Result">Sealed into chunks; manifest recorded in the cell</td></tr>
+            <tr><td>Download</td><td data-label="Request"><code>GET /&lt;bucket&gt;/&lt;key&gt;</code></td><td data-label="Result">Verified and decrypted</td></tr>
+            <tr><td>Partial download</td><td data-label="Request"><code>GET</code> with <code>Range: bytes=X-Y</code></td><td data-label="Result"><code>206 Partial Content</code> with <code>Content-Range</code></td></tr>
+            <tr><td>Delete</td><td data-label="Request"><code>DELETE /&lt;bucket&gt;/&lt;key&gt;</code></td><td data-label="Result">Manifest retired; its sealed data removed</td></tr>
+            <tr><td>Delete many</td><td data-label="Request"><code>POST /&lt;bucket&gt;?delete</code></td><td data-label="Result">Batch delete</td></tr>
+            <tr><td>List</td><td data-label="Request"><code>GET /&lt;bucket&gt;?list-type=2</code></td><td data-label="Result">ListObjectsV2 with <code>prefix</code>, <code>delimiter</code>, <code>max-keys</code>, <code>continuation-token</code> and <code>CommonPrefixes</code></td></tr>
+            <tr><td>Multipart upload</td><td data-label="Request"><code>POST ?uploads</code>, <code>PUT ?partNumber=N&amp;uploadId=…</code>, <code>POST ?uploadId=…</code>, <code>DELETE ?uploadId=…</code></td><td data-label="Result">Create, upload parts, complete, abort</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Authentication</h3>
+      <ul>
+        <li>AWS Signature Version 4 in the <code>Authorization</code> header (<code>AWS4-HMAC-SHA256</code>), with <code>x-amz-date</code> inside a 15-minute window either side, and either a signed payload hash or <code>UNSIGNED-PAYLOAD</code> over TLS.</li>
+        <li>Presigned URLs (<code>X-Amz-Signature</code>) with enforced expiry.</li>
+        <li>Constant-time signature comparison.</li>
+        <li>Several active access keys at once, so keys rotate without downtime.</li>
+        <li>A revoked key or presigned URL is refused with <code>403</code> on its next request.</li>
+      </ul>
+
+      <h3>Pointing a client at it</h3>
+      <p>Your code keeps its S3 client and changes the endpoint and the access key. With Bun's built-in client, against the gateway running on your machine:</p>
+<pre class="cmd" data-copy="code"><code><span class="tok-k">import</span> { S3Client } <span class="tok-k">from</span> <span class="tok-s">"bun"</span>;
+
+<span class="tok-k">const</span> s3 = <span class="tok-k">new</span> S3Client({
+  endpoint: <span class="tok-s">"http://127.0.0.1:9000"</span>,
+  bucket: <span class="tok-s">"demo"</span>,
+  region: <span class="tok-s">"us-east-1"</span>,
+  accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+});
+
+<span class="tok-k">await</span> s3.write(<span class="tok-s">"notes/hello.txt"</span>, <span class="tok-s">"hello"</span>);
+console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/hello.txt"</span>).text()); <span class="tok-c">// hello</span></code></pre>
+      <p class="fine">Run on 27 Nov 2026 with Bun's S3 client and the AWS CLI v2 against <code>happbucket dev</code>. <a href="/start">Get started</a> has every step. Testing with unmodified rclone and restic is milestone M3.</p>
+    </section>
+
+    <section class="doc-section" id="deploy" aria-labelledby="deploy-title">
+      <p class="eyebrow"><span class="eyebrow-num">05</span>Where it runs</p>
+      <h2 id="deploy-title">2 ways to run it, both on infrastructure you own.</h2>
+
+      <h3>Your own Linux server or Docker host</h3>
+      <p>The gateway, a Holochain conductor and its lair keystore are designed to run side by side on 1&nbsp;machine. The local-disk blob driver writes each object as 1&nbsp;file of sealed 4&nbsp;MiB chunks on that machine's storage and removes it on delete, so the disk space comes back at once. The M1 gateway core runs this way today in evaluation mode, with its index in memory; <a href="/start">Get started</a> shows every step. Connecting it to a live conductor is part of M2, and a Docker image ships with the v0.1.0 release.</p>
+
+      <h3>Your own Cloudflare account <span class="tag tag-planned">Planned · M2</span></h3>
+      <p>The 1-click deploy will create 4 pieces inside your account, billed to you by Cloudflare:</p>
+      <ul>
+        <li>A Worker at the edge that will check every S3 signature before anything else runs.</li>
+        <li>A Durable Object with a SQLite cache of manifests and active grants, so cached reads (<code>GET</code>, <code>Range</code>, <code>HEAD</code>, <code>ListObjectsV2</code>) can be answered at the edge without waking the Holochain node.</li>
+        <li>A container running the Holochain node (Cloudflare's <code>standard-1</code>: 4&nbsp;GiB RAM, 0.5&nbsp;vCPU), which will wake for signed writes and grant changes, then checkpoint itself to R2 and sleep.</li>
+        <li>An R2 bucket holding the encrypted chunks and the encrypted node checkpoint.</li>
+      </ul>
+      <figure class="diagram diagram-dual">
+        <svg class="diagram-wide" viewBox="0 0 680 266" role="img" aria-labelledby="cf-title">
+          <title id="cf-title">Planned Cloudflare layout. A client reaches a Worker at the edge. Cached reads go straight from the Worker to R2. Signed writes wake the Holochain node container, which checkpoints to R2.</title>
+          <text class="d-text-muted d-mono" x="10" y="20" font-size="13">PLANNED · M2</text>
+          <rect class="d-box-muted" x="10" y="106" width="110" height="60" rx="4"/>
+          <text class="d-text-strong" x="26" y="141" font-size="15">S3 client</text>
+          <path class="d-line" d="M120 136H163"/>
+          <path class="d-arrow" d="M172 136l-9-5v10z"/>
+
+          <rect class="d-box-dashed" x="158" y="34" width="202" height="222" rx="6"/>
+          <text class="d-text-muted d-mono" x="172" y="56" font-size="13">YOUR CLOUDFLARE EDGE</text>
+          <rect class="d-box-accent" x="172" y="80" width="174" height="112" rx="4"/>
+          <text class="d-text-on-accent" x="186" y="106" font-size="15" font-weight="700">Worker</text>
+          <text class="d-text-on-accent" x="186" y="132" font-size="13">signature check</text>
+          <text class="d-text-on-accent" x="186" y="152" font-size="13">manifest and grant</text>
+          <text class="d-text-on-accent" x="186" y="172" font-size="13">cache (Durable Object)</text>
+
+          <path class="d-line" d="M346 112H460V64H479"/>
+          <path class="d-arrow" d="M488 64l-9-5v10z"/>
+          <text class="d-text-muted" x="368" y="104" font-size="13">signed writes</text>
+
+          <path class="d-line-accent" d="M346 164H460V212H478"/>
+          <path class="d-arrow-accent" d="M488 212l-9-5v10z"/>
+          <text class="d-text-muted" x="368" y="156" font-size="13">cached reads</text>
+
+          <rect class="d-box" x="488" y="20" width="182" height="92" rx="4"/>
+          <text class="d-text-strong" x="504" y="46" font-size="15">Holochain node</text>
+          <text class="d-text-muted" x="504" y="70" font-size="13">a container that wakes</text>
+          <text class="d-text-muted" x="504" y="90" font-size="13">for writes and grants</text>
+
+          <path class="d-line-dashed" d="M590 112V163"/>
+          <path class="d-arrow" d="M590 172l-5-9h10z"/>
+          <text class="d-text-muted" x="600" y="146" font-size="13">checkpoint</text>
+
+          <rect class="d-box" x="488" y="172" width="182" height="84" rx="4"/>
+          <text class="d-text-strong" x="504" y="198" font-size="15">R2 bucket</text>
+          <rect class="d-chunk" x="504" y="212" width="20" height="28" rx="2"/>
+          <rect class="d-chunk" x="528" y="212" width="20" height="28" rx="2"/>
+          <rect class="d-chunk" x="552" y="212" width="20" height="28" rx="2"/>
+          <text class="d-text-muted" x="584" y="231" font-size="13">encrypted</text>
+        </svg>
+        <svg class="diagram-phone" viewBox="0 0 340 416" role="img" aria-labelledby="cf-title-m">
+          <title id="cf-title-m">Planned Cloudflare layout. A client reaches a Worker at the edge. Cached reads go straight from the Worker to R2. Signed writes wake the Holochain node container, which checkpoints to R2.</title>
+          <text class="d-text-muted d-mono" x="10" y="18" font-size="13">PLANNED · M2</text>
+          <rect class="d-box-muted" x="10" y="30" width="320" height="44" rx="4"/>
+          <text class="d-text-strong" x="26" y="57" font-size="15">S3 client</text>
+          <path class="d-line" d="M170 74V97"/>
+          <path class="d-arrow" d="M170 106l-5-9h10z"/>
+
+          <rect class="d-box-dashed" x="10" y="106" width="320" height="136" rx="6"/>
+          <text class="d-text-muted d-mono" x="24" y="126" font-size="13">YOUR CLOUDFLARE EDGE</text>
+          <rect class="d-box-accent" x="24" y="136" width="292" height="92" rx="4"/>
+          <text class="d-text-on-accent" x="40" y="160" font-size="15" font-weight="700">Worker</text>
+          <text class="d-text-on-accent" x="40" y="182" font-size="13">signature check</text>
+          <text class="d-text-on-accent" x="40" y="200" font-size="13">manifest and grant cache</text>
+          <text class="d-text-on-accent" x="40" y="218" font-size="13">in a Durable Object</text>
+
+          <path class="d-line" d="M88 242V271"/>
+          <path class="d-arrow" d="M88 280l-5-9h10z"/>
+          <text class="d-text-muted" x="96" y="266" font-size="13">signed writes</text>
+          <path class="d-line-accent" d="M252 242V270"/>
+          <path class="d-arrow-accent" d="M252 280l-5-9h10z"/>
+          <text class="d-text-muted" x="258" y="266" font-size="13">cached reads</text>
+
+          <rect class="d-box" x="10" y="280" width="155" height="92" rx="4"/>
+          <text class="d-text-strong" x="24" y="304" font-size="15">Holochain node</text>
+          <text class="d-text-muted" x="24" y="326" font-size="13">container, wakes</text>
+          <text class="d-text-muted" x="24" y="344" font-size="13">for writes and</text>
+          <text class="d-text-muted" x="24" y="362" font-size="13">grant changes</text>
+
+          <rect class="d-box" x="175" y="280" width="155" height="92" rx="4"/>
+          <text class="d-text-strong" x="189" y="304" font-size="15">R2 bucket</text>
+          <rect class="d-chunk" x="189" y="316" width="20" height="26" rx="2"/>
+          <rect class="d-chunk" x="213" y="316" width="20" height="26" rx="2"/>
+          <rect class="d-chunk" x="237" y="316" width="20" height="26" rx="2"/>
+          <text class="d-text-muted" x="189" y="362" font-size="13">encrypted</text>
+
+          <path class="d-line-dashed" d="M88 372V394H272V381"/>
+          <path class="d-arrow" d="M272 372l-5 9h10z"/>
+          <text class="d-text-muted" x="180" y="410" font-size="13" text-anchor="middle">checkpoint</text>
+        </svg>
+        <figcaption>The planned Cloudflare package. Reads that the cache can answer never wake the Holochain node.</figcaption>
+      </figure>
+      <div class="table-wrap table-stack">
+        <table>
+          <thead>
+            <tr><th>Kind</th><th>What</th><th align="right">Figure</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">Unauthorized requests refused at the edge, with no container started</td><td align="right" data-label="Figure">76.9&#8288;–&#8288;94.9&nbsp;ms</td></tr>
+            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">A compact Holochain cell woken from R2, over HTTPS</td><td align="right" data-label="Figure">5.51&#8288;–&#8288;5.93&nbsp;s</td></tr>
+            <tr><td><span class="tag tag-target">Target</span></td><td data-label="What">A cached range read answered at the edge, with no container wake</td><td align="right" data-label="Figure">about 50&#8288;–&#8288;100&nbsp;ms</td></tr>
+            <tr><td><span class="tag tag-estimate">Estimate</span></td><td data-label="What">Monthly cost in your own account: Workers Paid at $5/mo, container time only while active, R2 with 10&nbsp;GB free and no egress fees</td><td align="right" data-label="Figure">about $5.50&#8288;–&#8288;$7/mo</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="doc-section" id="measurements" aria-labelledby="measurements-title">
+      <p class="eyebrow"><span class="eyebrow-num">06</span>Measurements</p>
+      <h2 id="measurements-title">What we measured running Holochain on Cloudflare containers.</h2>
+      <p>On 27 Nov 2026 we ran <code>holochain 0.7.1</code> (<code>hdk 0.7.1</code>, <code>hdi 0.8.1</code>) with <code>lair-keystore</code> inside Cloudflare Containers (<code>standard-1</code>: 4&nbsp;GiB RAM, 0.5&nbsp;vCPU, 8&nbsp;GB ephemeral disk with about 7.32&nbsp;GiB free), backed by real R2. The heavy runs used Granis's record store cell; the compact runs used a bare conductor. These results set hAppBucket's design rules.</p>
+      <div class="table-wrap table-stack">
+        <table>
+          <thead>
+            <tr><th>Measurement</th><th>Result</th><th>What it means for hAppBucket</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Storage amplification</td><td data-label="Result">53&nbsp;MiB of objects across 3&nbsp;epochs grew the encrypted databases to 151.06&nbsp;MB, about 2.8×</td><td data-label="What it means">File bytes stay outside the chain</td></tr>
+            <tr><td>Compact cell cold wake</td><td data-label="Result">Fresh start 4.65&nbsp;s. Warm health check 227&#8288;–&#8288;280&nbsp;ms. Cold wake from R2 4.22&#8288;–&#8288;4.66&nbsp;s inside the container, 5.51&#8288;–&#8288;5.93&nbsp;s over HTTPS</td><td data-label="What it means">A cell under 25&nbsp;MB wakes in about 5&#8288;–&#8288;6&nbsp;s</td></tr>
+            <tr><td>Heavy chain cold wake</td><td data-label="Result">With a 53&nbsp;MiB chain: checkpoint 10.84&nbsp;s (150.70&nbsp;MB, 18&nbsp;parts), stream hydrate 3.60&nbsp;s (120.32&nbsp;MB), cold wake 10.02&nbsp;s inside and 16.57&nbsp;s over HTTPS</td><td data-label="What it means">Wake time grows with chain size, so GBs in the chain would break fast wakes</td></tr>
+            <tr><td>Peak conductor memory</td><td data-label="Result">281.2&nbsp;MiB peak resident memory under active writes, under 7% of 4&nbsp;GiB, with <code>MALLOC_ARENA_MAX=2</code> and <code>CALL_CONCURRENCY=2</code></td><td data-label="What it means">Holochain 0.7.1 fits a <code>standard-1</code> container</td></tr>
+            <tr><td>Edge rejection</td><td data-label="Result">Invalid requests refused with <code>401</code> at the edge in 76.9&#8288;–&#8288;94.9&nbsp;ms, with no container wake</td><td data-label="What it means">Internet noise costs no container time</td></tr>
+            <tr><td>Epoch delete</td><td data-label="Result">Retiring 1&nbsp;epoch cell shrank the R2 checkpoint from 150.70&nbsp;MB to 120.32&nbsp;MB, 30.38&nbsp;MB less</td><td data-label="What it means">Works for append-and-expire records; random-access deletes need Mode B</td></tr>
+            <tr><td>Encrypted database backups</td><td data-label="Result"><code>sqlite3 .backup</code> on the Holochain and lair databases (<code>reserved_bytes = 80</code>) stripped per-page HMACs and broke them</td><td data-label="What it means">Back up only after a clean <code>SIGTERM</code>, as a byte-exact copy</td></tr>
+            <tr><td>Swap reporting</td><td data-label="Result"><code>memory.swap.max</code> is unpopulated while <code>/proc/meminfo</code> reports <code>SwapTotal: 0 kB</code>; 7.32&nbsp;GiB of root disk free</td><td data-label="What it means">Health checks accept either signal; the free-disk floor is 512&nbsp;MiB or less</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="doc-section" id="status" aria-labelledby="status-title">
+      <p class="eyebrow"><span class="eyebrow-num">07</span>Build status</p>
+      <h2 id="status-title">Where the build stands on 27 Nov 2026.</h2>
+      <p>Nothing is released yet. Each milestone below names what it proves; only M0 and M1 have been reached.</p>
+      <ol class="milestones">
+        <li class="milestone-done">
+          <span class="milestone-id" aria-hidden="true">M0</span>
+          <div>
+            <div class="milestone-head"><h3>M0 · Holochain app package</h3><span class="tag tag-measured">Achieved</span></div>
+            <p>Integrity and coordinator zomes (the hApp's validation rules and functions) on <code>hdk 0.7.1</code> and <code>hdi 0.8.1</code>, packed deterministically into <code>happbucket.happ</code>. 8&nbsp;Rust unit tests pass.</p>
+          </div>
+        </li>
+        <li class="milestone-built">
+          <span class="milestone-id" aria-hidden="true">M1</span>
+          <div>
+            <div class="milestone-head"><h3>M1 · S3 gateway core</h3><span class="tag tag-build">Built, verified locally</span></div>
+            <p>Chunked AES-256-GCM codec with a pure-TypeScript BLAKE3, SigV4 header and presigned verification with key rotation and revocation, the local-disk blob driver with instant reclaim, in-memory and Holochain manifest stores, and the S3 router.</p>
+            <p>13&nbsp;tests with 89&nbsp;assertions pass against the in-memory manifest store and local disk, and the TypeScript build reports 0&nbsp;errors. On 27 Nov 2026 the <code>happbucket dev</code> command, which <a href="/start">Get started</a> walks through, served the real AWS CLI through create, upload, list, download, a range read, a presigned read and delete. The live conductor and R2 come in M2.</p>
+          </div>
+        </li>
+        <li>
+          <span class="milestone-id" aria-hidden="true">M2</span>
+          <div>
+            <div class="milestone-head"><h3>M2 · Live Cloudflare package</h3><span class="tag tag-planned">Next</span></div>
+            <p>Worker, Durable Object cache, Holochain node container and R2 driver. M2 will prove a 200&nbsp;MiB multipart upload, an edge range read in about 50&#8288;–&#8288;100&nbsp;ms without a container wake, a cold write wake of about 5&#8288;–&#8288;6&nbsp;s, immediate R2 reclaim on delete, and full revocation.</p>
+          </div>
+        </li>
+        <li>
+          <span class="milestone-id" aria-hidden="true">M3</span>
+          <div>
+            <div class="milestone-head"><h3>M3 · rclone and restic conformance</h3><span class="tag tag-planned">Planned</span></div>
+            <p>M3 will run unmodified rclone sync and mount, and restic backup and restore, against live endpoints on both a Linux server and Cloudflare, and add the Mode A benchmark for vaults up to 500&nbsp;MiB.</p>
+          </div>
+        </li>
+        <li>
+          <span class="milestone-id" aria-hidden="true">M4</span>
+          <div>
+            <div class="milestone-head"><h3>M4 · Granis Personal integration</h3><span class="tag tag-planned">Planned</span></div>
+            <p>Granis Personal on Holochain will gain multi-GB files, native range reads, signed read links, immediate delete cleanup and 1-click Cloudflare setup.</p>
+          </div>
+        </li>
+        <li>
+          <span class="milestone-id" aria-hidden="true">M5</span>
+          <div>
+            <div class="milestone-head"><h3>M5 · Open-source release v0.1.0</h3><span class="tag tag-planned">Planned</span></div>
+            <p>Dual <span class="nowrap">MIT OR Apache-2.0</span> license, Wrangler and Docker templates, the v0.1.0 tag and a public source repository, listed on hAppRadar.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="doc-section" id="pin" aria-labelledby="pin-title">
+      <p class="eyebrow"><span class="eyebrow-num">08</span>Pinned build</p>
+      <h2 id="pin-title">A pinned, deterministic .happ.</h2>
+      <p>The zomes build for <code>wasm32-unknown-unknown</code> with <code>--remap-path-prefix</code> applied to the Rust sysroot, the cargo home and the repository root, so builds are deterministic; the pinned DNA hash below identifies this build.</p>
+      <dl class="pin">
+        <div><dt>Holochain</dt><dd>holochain 0.7.1 · hdk 0.7.1 · hdi 0.8.1</dd></div>
+        <div><dt>Integrity zome</dt><dd>1,786,280&nbsp;B</dd></div>
+        <div><dt>Coordinator zome</dt><dd>3,284,006&nbsp;B</dd></div>
+        <div><dt>DNA hash</dt><dd>uhC0kXHvQWEXfVTv0aIwXciwoQoBJJYxx77RBxBAi8-xHatSOSpPk</dd></div>
+        <div><dt>Zome functions</dt><dd>create_bucket, get_bucket, put_manifest, get_manifest, list_manifests, retire_manifest, bucket_usage, put_part, get_part, revoke_grant, is_grant_revoked, attest</dd></div>
+      </dl>
+    </section>
+
+    <div class="doc-end">
+      <p class="next-kicker">Keep reading</p>
+      <ul class="article-about-links">
+        <li><a class="link-arrow" href="/start">Get started on your machine</a></li>
+        <li><a class="link-arrow" href="/articles">Articles on why and how</a></li>
+        <li><a class="link-arrow" href="https://granis.ai/holochain?utm_source=happbucket&amp;pathway=holochain">Granis Personal on Holochain</a></li>
+      </ul>
+    </div>
+  </div>
+</div>

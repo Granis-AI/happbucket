@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Granis-AI/happbucket/security/advisories/new
+    about: Private report to the maintainers. Please do not open a public issue for security problems.
+  - name: How it works and build status
+    url: https://happbucket.com/how-it-works
+    about: Architecture, the S3 surface and what is built today.
