@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   CHUNK_OVERHEAD_BYTES,
   HEADER_BYTES,
@@ -14,6 +14,7 @@ import {
   type R2ObjectHeadLike,
   type R2RangeOption,
 } from "../src/storage/r2";
+import { R2S3Bucket } from "../src/storage/r2-s3";
 
 class MockR2Bucket implements R2BucketLike {
   readonly store = new Map<string, Uint8Array>();
@@ -165,5 +166,103 @@ describe("R2BlobDriver", () => {
     await driverA.delete("blob://shared-ref");
     expect(await driverA.head("blob://shared-ref")).toEqual({ exists: false, sizeBytes: 0 });
     expect(await driverB.head("blob://shared-ref")).toEqual({ exists: true, sizeBytes: 2 });
+  });
+
+  test("R2S3Bucket roundtrips PUT, range GET, HEAD, LIST, and DELETE over S3 HTTP", async () => {
+    const objects = new Map<string, Uint8Array>();
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const parts = url.pathname.replace(/^\/+/u, "").split("/");
+        const key = parts.slice(1).join("/");
+
+        if (req.method === "GET" && url.searchParams.get("list-type") === "2") {
+          const prefix = url.searchParams.get("prefix") ?? "";
+          const items = Array.from(objects.entries())
+            .filter(([k]) => k.startsWith(prefix))
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+          const xml = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            "<ListBucketResult>",
+            `<IsTruncated>false</IsTruncated>`,
+            ...items.map(
+              ([k, v]) =>
+                `<Contents><Key>${k}</Key><Size>${v.byteLength}</Size><ETag>"${createHash("md5").update(v).digest("hex")}"</ETag></Contents>`,
+            ),
+            "</ListBucketResult>",
+          ].join("");
+          return new Response(xml, { status: 200, headers: { "content-type": "application/xml" } });
+        }
+
+        if (req.method === "PUT") {
+          const buf = new Uint8Array(await req.arrayBuffer());
+          objects.set(key, buf);
+          return new Response(null, {
+            status: 200,
+            headers: { etag: `"${createHash("md5").update(buf).digest("hex")}"` },
+          });
+        }
+
+        const existing = objects.get(key);
+        if (!existing) return new Response("Not Found", { status: 404 });
+
+        if (req.method === "HEAD") {
+          return new Response(null, {
+            status: 200,
+            headers: { "content-length": String(existing.byteLength), etag: '"mock"' },
+          });
+        }
+
+        if (req.method === "GET") {
+          const rangeHdr = req.headers.get("range");
+          if (rangeHdr) {
+            const m = /^bytes=(\d+)-(\d*)$/u.exec(rangeHdr);
+            if (!m) return new Response(null, { status: 416 });
+            const start = Number(m[1]);
+            const end = m[2] ? Math.min(existing.byteLength - 1, Number(m[2])) : existing.byteLength - 1;
+            const slice = existing.subarray(start, end + 1);
+            return new Response(new Uint8Array(slice), {
+              status: 206,
+              headers: {
+                "content-range": `bytes ${start}-${end}/${existing.byteLength}`,
+                "content-length": String(slice.byteLength),
+              },
+            });
+          }
+          return new Response(new Uint8Array(existing), {
+            status: 200,
+            headers: { "content-length": String(existing.byteLength) },
+          });
+        }
+
+        if (req.method === "DELETE") {
+          objects.delete(key);
+          return new Response(null, { status: 204 });
+        }
+
+        return new Response("Method Not Allowed", { status: 405 });
+      },
+    });
+
+    try {
+      const bucket = new R2S3Bucket({
+        endpoint: `http://127.0.0.1:${server.port}`,
+        bucket: "test-bucket",
+        accessKeyId: "AKIA_TEST",
+        secretAccessKey: "secret-key-0123456789",
+      });
+      const driver = new R2BlobDriver({ bucket, prefix: "m2-test" });
+      const data = new Uint8Array(randomBytes(64 * 1024));
+      await driver.put("blob://s3-1", data);
+      expect(await driver.head("blob://s3-1")).toEqual({ exists: true, sizeBytes: data.byteLength });
+      expect(await driver.getRange("blob://s3-1", 1024, 4095)).toEqual(data.subarray(1024, 4096));
+      expect(await driver.stats()).toEqual({ blobCount: 1, totalBytes: data.byteLength });
+      expect(await driver.delete("blob://s3-1")).toBe(true);
+      expect(await driver.stats()).toEqual({ blobCount: 0, totalBytes: 0 });
+    } finally {
+      server.stop(true);
+    }
   });
 });

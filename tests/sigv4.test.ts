@@ -198,4 +198,43 @@ describe("AWS SigV4 Header & Presigned Verifier", () => {
     expect(rotatedOff.ok).toBe(false);
     if (!rotatedOff.ok) expect(rotatedOff.code).toBe("InvalidAccessKeyId");
   });
+
+  test("honors x-happbucket-forwarded-host only when trustForwardedHost is enabled", async () => {
+    const publicUrl = new URL("https://edge.example.workers.dev/vault/obj.bin");
+    const headers = signSigV4Headers({
+      method: "PUT",
+      url: publicUrl,
+      body: new Uint8Array(0),
+      accessKeyId: credV1.accessKeyId,
+      secretAccessKey: credV1.secretAccessKey,
+      date: new Date(baseNow),
+    });
+
+    // Proxied internally to 127.0.0.1:8787
+    const proxiedHeaders = new Headers(headers);
+    proxiedHeaders.set("host", "127.0.0.1:8787");
+    proxiedHeaders.set("x-happbucket-forwarded-host", "edge.example.workers.dev");
+    const internalUrl = new URL("http://127.0.0.1:8787/vault/obj.bin");
+
+    const untrusted = await verifySigV4Request({
+      method: "PUT",
+      url: internalUrl,
+      headers: proxiedHeaders,
+      body: new Uint8Array(0),
+      nowMs: baseNow,
+      resolveCredential: (id) => (id === credV1.accessKeyId ? credV1 : null),
+    });
+    expect(untrusted.ok).toBe(false);
+
+    const trusted = await verifySigV4Request({
+      method: "PUT",
+      url: internalUrl,
+      headers: proxiedHeaders,
+      body: new Uint8Array(0),
+      nowMs: baseNow,
+      trustForwardedHost: true,
+      resolveCredential: (id) => (id === credV1.accessKeyId ? credV1 : null),
+    });
+    expect(trusted.ok).toBe(true);
+  });
 });

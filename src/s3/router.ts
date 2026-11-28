@@ -32,6 +32,7 @@ export interface S3GatewayConfig {
   masterKey: Uint8Array;
   chunkSizeBytes?: number;
   maxSkewSeconds?: number;
+  trustForwardedHost?: boolean;
   nowMs?: () => number;
 }
 
@@ -236,6 +237,7 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
       body,
       nowMs: config.nowMs?.(),
       maxSkewSeconds: config.maxSkewSeconds,
+      trustForwardedHost: config.trustForwardedHost,
       resolveCredential,
       isRevoked: (keyId, grantTag) =>
         config.manifestStore.isGrantRevoked({ keyId, grantTag }),

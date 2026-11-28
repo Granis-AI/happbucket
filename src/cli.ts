@@ -17,7 +17,11 @@ import { ensureHappBucketCell } from "./holochain/cell-admin";
 import { HolochainManifestStore } from "./manifest/holochain";
 import { MemoryManifestStore } from "./manifest/memory";
 import { createS3Router } from "./s3/router";
+import type { S3Credential } from "./s3/sigv4";
+import type { BlobDriver } from "./storage/driver";
 import { LocalFsBlobDriver } from "./storage/local-fs";
+import { R2BlobDriver } from "./storage/r2";
+import { R2S3Bucket } from "./storage/r2-s3";
 
 const VERSION = "0.1.0";
 
@@ -46,7 +50,7 @@ Keys    Set an access key pair in the environment before starting:
 `;
 
 const DEV_FLAGS = ["port", "host", "data"] as const;
-const SERVE_FLAGS = ["port", "host", "data", "admin-url", "happ", "master-key-file"] as const;
+const SERVE_FLAGS = ["port", "host", "data", "blob-driver", "admin-url", "happ", "master-key-file"] as const;
 const DEV_MARKER = ".happbucket-dev";
 
 /** Strict flag parsing: `--name value` or `--name=value`; anything unrecognised is an error. */
@@ -126,6 +130,81 @@ function readCredentialsFromEnv(): { accessKeyId: string; secretAccessKey: strin
   }
   if (secretAccessKey.length < 16) fail("AWS_SECRET_ACCESS_KEY must be at least 16 characters");
   return { accessKeyId, secretAccessKey };
+}
+
+function readAllCredentialsFromEnv(): S3Credential[] {
+  const primary = readCredentialsFromEnv();
+  const credentials: S3Credential[] = [
+    { ...primary, grantTag: "happbucket-s3", active: true },
+  ];
+
+  const key2 = process.env.AWS_ACCESS_KEY_ID_2?.trim();
+  const secret2 = process.env.AWS_SECRET_ACCESS_KEY_2?.trim();
+  if (key2 && secret2) {
+    if (secret2.length < 16) fail("AWS_SECRET_ACCESS_KEY_2 must be at least 16 characters");
+    credentials.push({
+      accessKeyId: key2,
+      secretAccessKey: secret2,
+      grantTag: "happbucket-s3-2",
+      active: true,
+    });
+  }
+
+  const rawJson = process.env.S3_CREDENTIALS_JSON?.trim();
+  if (rawJson) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      fail("S3_CREDENTIALS_JSON must be valid JSON");
+    }
+    if (!Array.isArray(parsed)) {
+      fail("S3_CREDENTIALS_JSON must be a JSON array");
+    }
+    for (const item of parsed) {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        typeof (item as { accessKeyId?: unknown }).accessKeyId !== "string" ||
+        typeof (item as { secretAccessKey?: unknown }).secretAccessKey !== "string"
+      ) {
+        fail("Each entry in S3_CREDENTIALS_JSON must have accessKeyId and secretAccessKey strings");
+      }
+      const entry = item as { accessKeyId: string; secretAccessKey: string; grantTag?: string; active?: boolean };
+      if (!credentials.some((c) => c.accessKeyId === entry.accessKeyId)) {
+        credentials.push({
+          accessKeyId: entry.accessKeyId,
+          secretAccessKey: entry.secretAccessKey,
+          grantTag: entry.grantTag ?? "happbucket-s3",
+          active: entry.active ?? true,
+        });
+      }
+    }
+  }
+
+  return credentials;
+}
+
+function createServeBlobDriver(mode: string, dataDir: string): { blobDriver: BlobDriver; label: string } {
+  if (mode === "local-fs") {
+    return { blobDriver: new LocalFsBlobDriver(dataDir), label: `local-fs (${dataDir})` };
+  }
+  if (mode === "r2") {
+    const endpoint = process.env.R2_S3_ENDPOINT?.trim() ?? "";
+    const bucket = process.env.R2_BUCKET?.trim() ?? "";
+    const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim() ?? "";
+    const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim() ?? "";
+    const prefix = process.env.R2_BLOBS_PREFIX?.trim();
+    if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
+      fail("--blob-driver r2 requires R2_S3_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY");
+    }
+    const r2Bucket = new R2S3Bucket({ endpoint, bucket, accessKeyId, secretAccessKey });
+    return {
+      blobDriver: new R2BlobDriver({ bucket: r2Bucket, prefix }),
+      label: `r2 (${bucket}/${prefix ? `${prefix.replace(/^\/+|\/+$/g, "")}/` : ""}blobs/)`,
+    };
+  }
+  fail(`unknown --blob-driver "${mode}". Expected local-fs or r2`);
 }
 
 function readMasterKey(masterKeyFile?: string): Uint8Array {
@@ -212,10 +291,12 @@ async function serve(args: string[]): Promise<void> {
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`--port must be between 1 and 65535`);
   if (!existsSync(happPath)) fail(`hApp bundle not found: ${happPath}`);
 
-  const { accessKeyId, secretAccessKey } = readCredentialsFromEnv();
+  const blobDriverMode = flags["blob-driver"] ?? process.env.HAPPBUCKET_BLOB_DRIVER ?? "local-fs";
+  const credentials = readAllCredentialsFromEnv();
   const masterKey = readMasterKey(flags["master-key-file"]);
 
   mkdirSync(dataDir, { recursive: true });
+  const { blobDriver, label: blobDriverLabel } = createServeBlobDriver(blobDriverMode, dataDir);
 
   const cell = await ensureHappBucketCell({
     adminUrl,
@@ -234,17 +315,19 @@ async function serve(args: string[]): Promise<void> {
     throw err;
   }
 
-  const blobDriver = new LocalFsBlobDriver(dataDir);
   const router = createS3Router({
     manifestStore,
     blobDriver,
-    credentials: [{ accessKeyId, secretAccessKey, grantTag: "happbucket-s3" }],
+    credentials,
     masterKey,
+    trustForwardedHost: process.env.HAPPBUCKET_TRUST_FORWARDED_HOST === "1",
   });
 
   const server = Bun.serve({
     hostname: host,
     port,
+    maxRequestBodySize: 128 * 1024 * 1024,
+    idleTimeout: 255,
     async fetch(req) {
       const url = new URL(req.url);
       if (req.method === "GET" && url.pathname === "/health") {
@@ -252,9 +335,55 @@ async function serve(args: string[]): Promise<void> {
           ok: true,
           service: "happbucket",
           mode: "serve",
-          blobDriver: "local-fs",
+          blobDriver: blobDriverMode,
           manifestStore: "holochain",
         });
+      }
+      if (req.method === "GET" && url.pathname === "/_internal/manifest") {
+        const bucket = url.searchParams.get("bucket") ?? "";
+        const key = url.searchParams.get("key") ?? "";
+        if (!bucket || !key) {
+          return Response.json({ ok: false, error: "bucket and key required" }, { status: 400 });
+        }
+        const manifest = await manifestStore.getManifest(bucket, key);
+        if (!manifest) {
+          return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+        }
+        return Response.json({ ok: true, manifest });
+      }
+      if (req.method === "GET" && url.pathname === "/_internal/list") {
+        const bucket = url.searchParams.get("bucket") ?? "";
+        if (!bucket) {
+          return Response.json({ ok: false, error: "bucket required" }, { status: 400 });
+        }
+        const bucketRec = await manifestStore.getBucket(bucket);
+        if (!bucketRec) {
+          return Response.json({ ok: true, bucketExists: false, manifests: [] });
+        }
+        const manifests = [];
+        let continuationToken: string | undefined;
+        do {
+          const page = await manifestStore.listManifests({ bucket, continuationToken, maxKeys: 1000 });
+          manifests.push(...page.manifests);
+          continuationToken = page.isTruncated ? page.nextContinuationToken : undefined;
+        } while (continuationToken);
+        return Response.json({ ok: true, bucketExists: true, createdAtMs: bucketRec.createdAtMs, manifests });
+      }
+      if (req.method === "POST" && url.pathname === "/_internal/revoke-key") {
+        const body = (await req.json().catch(() => ({}))) as {
+          keyId?: string;
+          grantTag?: string;
+          reason?: string;
+        };
+        if (!body.keyId) {
+          return Response.json({ ok: false, error: "keyId required" }, { status: 400 });
+        }
+        const record = await manifestStore.revokeGrant(
+          body.grantTag ?? "happbucket-s3",
+          body.keyId,
+          body.reason ?? "edge-revoked",
+        );
+        return Response.json({ ok: true, record });
       }
       return router(req);
     },
@@ -273,8 +402,8 @@ async function serve(args: string[]): Promise<void> {
   console.log(
     [
       `hAppBucket ${VERSION} is serving S3 at ${endpoint}`,
-      `  access key   ${accessKeyId} (secret read from AWS_SECRET_ACCESS_KEY)`,
-      `  data         ${dataDir} (persistent encrypted 4 MiB AES-256-GCM chunks)`,
+      `  access key   ${credentials[0]!.accessKeyId} (+${Math.max(0, credentials.length - 1)} secondary)`,
+      `  data         ${blobDriverLabel}`,
       `  index        Holochain cell via ${adminUrl} (${cell.appUrl})`,
     ].join("\n"),
   );

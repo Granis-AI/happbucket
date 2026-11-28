@@ -180,6 +180,7 @@ GW_START_NS="$(now_ns)"
     --host 127.0.0.1 \
     --port "$HAPPBUCKET_INTERNAL_PORT" \
     --data "${HOLOCHAIN_DATA_DIR}/blobs" \
+    --blob-driver "${HAPPBUCKET_BLOB_DRIVER:-r2}" \
     --admin-url "ws://127.0.0.1:${ADMIN_PORT}" \
     --happ "$HAPP_PATH"
 ) &
@@ -190,7 +191,7 @@ import os, sys, time, urllib.request
 
 port = int(sys.argv[1])
 pid = int(sys.argv[2])
-deadline = time.monotonic() + 45.0
+deadline = time.monotonic() + 75.0
 url = f"http://127.0.0.1:{port}/health"
 while time.monotonic() < deadline:
     try:

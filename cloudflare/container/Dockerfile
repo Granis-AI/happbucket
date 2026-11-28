@@ -1,7 +1,7 @@
 # hAppBucket Cloudflare Container (Holochain 0.7.1 + S3 gateway)
 # Target: Cloudflare Containers `standard-1` (linux/amd64, 4 GiB RAM, 8 GB disk)
 
-FROM --platform=linux/amd64 oven/bun:1.3.14-slim
+FROM --platform=linux/amd64 oven/bun:1.4.4-slim
 
 ENV HOLOCHAIN_VERSION=0.7.1
 ENV HOLOCHAIN_AMD64_SHA256=0c14700874349c8417c4bfebfe845e7ab036757442e4388e50dd622bb3c89974

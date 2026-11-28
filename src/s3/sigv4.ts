@@ -18,6 +18,7 @@ export interface SigV4VerificationContext {
   nowMs?: number;
   maxSkewSeconds?: number;
   expectedService?: string;
+  trustForwardedHost?: boolean;
   resolveCredential: (accessKeyId: string) => Promise<S3Credential | null> | S3Credential | null;
   isRevoked?: (accessKeyId: string, grantTag?: string) => Promise<boolean> | boolean;
 }
@@ -120,6 +121,7 @@ function canonicalizeHeaders(
   headers: Headers,
   signedHeaderNames: string[],
   fallbackHost: string,
+  trustForwardedHost = false,
 ): { canonicalHeaders: string; signedHeadersStr: string } | null {
   const normalized = signedHeaderNames.map((h) => h.trim().toLowerCase()).filter(Boolean);
   const uniqueSorted = Array.from(new Set(normalized)).sort();
@@ -129,7 +131,12 @@ function canonicalizeHeaders(
 
   let canonicalHeaders = "";
   for (const name of uniqueSorted) {
-    let val = headers.get(name);
+    let val =
+      name === "host" && trustForwardedHost
+        ? (headers.get("x-happbucket-forwarded-host") ??
+            headers.get("x-forwarded-host") ??
+            headers.get(name))
+        : headers.get(name);
     if (val === null && name === "host") {
       val = fallbackHost;
     }
@@ -289,7 +296,12 @@ async function verifyHeaderSigV4(
     };
   }
 
-  const canonicalHdrs = canonicalizeHeaders(ctx.headers, signedHeaderNames, ctx.url.host);
+  const canonicalHdrs = canonicalizeHeaders(
+    ctx.headers,
+    signedHeaderNames,
+    ctx.url.host,
+    ctx.trustForwardedHost,
+  );
   if (!canonicalHdrs) {
     return {
       ok: false,
@@ -457,7 +469,12 @@ async function verifyPresignedSigV4(
     };
   }
 
-  const canonicalHdrs = canonicalizeHeaders(ctx.headers, signedHeaderNames, ctx.url.host);
+  const canonicalHdrs = canonicalizeHeaders(
+    ctx.headers,
+    signedHeaderNames,
+    ctx.url.host,
+    ctx.trustForwardedHost,
+  );
   if (!canonicalHdrs) {
     return {
       ok: false,

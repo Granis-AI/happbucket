@@ -25,3 +25,4 @@ export * from "./s3/sigv4";
 export * from "./storage/driver";
 export * from "./storage/local-fs";
 export * from "./storage/r2";
+export * from "./storage/r2-s3";

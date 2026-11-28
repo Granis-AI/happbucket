@@ -33,6 +33,9 @@ export interface Env {
   // Customer-provisioned secrets (via `wrangler secret put`)
   AWS_ACCESS_KEY_ID?: string;
   AWS_SECRET_ACCESS_KEY?: string;
+  AWS_ACCESS_KEY_ID_2?: string;
+  AWS_SECRET_ACCESS_KEY_2?: string;
+  S3_CREDENTIALS_JSON?: string;
   HAPPBUCKET_MASTER_KEY?: string;
   LAIR_PASSPHRASE?: string;
   R2_ENVELOPE_KEY?: string;
@@ -64,6 +67,36 @@ interface CachedManifest {
   chunkSizeBytes: number;
   wrappedDek: string;
   createdAtMs: number;
+  headerSalt?: string | null;
+}
+
+function resolveS3Credentials(env: Env): Map<string, string> {
+  const map = new Map<string, string>();
+  if (env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY) {
+    map.set(env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY);
+  }
+  if (env.AWS_ACCESS_KEY_ID_2 && env.AWS_SECRET_ACCESS_KEY_2) {
+    map.set(env.AWS_ACCESS_KEY_ID_2, env.AWS_SECRET_ACCESS_KEY_2);
+  }
+  if (env.S3_CREDENTIALS_JSON) {
+    try {
+      const parsed = JSON.parse(env.S3_CREDENTIALS_JSON) as Array<{
+        accessKeyId?: string;
+        secretAccessKey?: string;
+        active?: boolean;
+      }>;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item?.active !== false && item?.accessKeyId && item?.secretAccessKey) {
+            map.set(item.accessKeyId, item.secretAccessKey);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed optional S3_CREDENTIALS_JSON
+    }
+  }
+  return map;
 }
 
 function encodeRfc3986(str: string): string {
@@ -80,6 +113,23 @@ function escapeXml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+function unescapeXml(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function parseDeletedXmlKeys(xml: string): string[] {
+  const keys: string[] = [];
+  for (const match of xml.matchAll(/<Deleted>[\s\S]*?<Key>([^<]+)<\/Key>[\s\S]*?<\/Deleted>/gu)) {
+    keys.push(unescapeXml(match[1]!));
+  }
+  return keys;
 }
 
 function s3ErrorXml(code: string, message: string, resource = ""): string {
@@ -144,7 +194,12 @@ function constantTimeHexEqual(aHex: string, bHex: string): boolean {
 }
 
 async function sha256Hex(data: Uint8Array | string): Promise<string> {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+  const bytes: Uint8Array<ArrayBuffer> =
+    typeof data === "string"
+      ? new TextEncoder().encode(data)
+      : data.buffer instanceof ArrayBuffer && data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+        ? (data as Uint8Array<ArrayBuffer>)
+        : new Uint8Array(data);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return bytesToHex(new Uint8Array(digest));
 }
@@ -253,10 +308,9 @@ async function verifySigV4Edge(input: {
   url: URL;
   headers: Headers;
   body: Uint8Array;
-  accessKeyId?: string;
-  secretAccessKey?: string;
+  credentials: Map<string, string>;
 }): Promise<{ ok: true; accessKeyId: string } | { ok: false; code: string; message: string }> {
-  if (!input.accessKeyId || !input.secretAccessKey) {
+  if (input.credentials.size === 0) {
     return { ok: false, code: "InvalidAccessKeyId", message: "Access key not configured" };
   }
 
@@ -289,7 +343,8 @@ async function verifySigV4Edge(input: {
     }
     const [, keyId, dateStamp, region, service] = credMatch;
     if (service !== "s3") return { ok: false, code: "SignatureDoesNotMatch", message: "Invalid service" };
-    if (keyId !== input.accessKeyId) return { ok: false, code: "InvalidAccessKeyId", message: "Unknown access key" };
+    const secretAccessKey = input.credentials.get(keyId!);
+    if (!secretAccessKey) return { ok: false, code: "InvalidAccessKeyId", message: "Unknown access key" };
 
     const reqMs = parseAmzDateMs(amzDate);
     if (reqMs === null || !amzDate.startsWith(dateStamp!)) {
@@ -325,7 +380,7 @@ async function verifySigV4Edge(input: {
       dateStamp: dateStamp!,
       region: region!,
       service: service!,
-      secretAccessKey: input.secretAccessKey,
+      secretAccessKey,
     });
     if (!constantTimeHexEqual(providedSig, expectedSig)) {
       return { ok: false, code: "SignatureDoesNotMatch", message: "Presigned signature mismatch" };
@@ -345,7 +400,8 @@ async function verifySigV4Edge(input: {
   }
   const [, keyId, dateStamp, region, service, signedHeadersRaw, providedSig] = match;
   if (service !== "s3") return { ok: false, code: "SignatureDoesNotMatch", message: "Invalid service" };
-  if (keyId !== input.accessKeyId) return { ok: false, code: "InvalidAccessKeyId", message: "Unknown access key" };
+  const secretAccessKey = input.credentials.get(keyId!);
+  if (!secretAccessKey) return { ok: false, code: "InvalidAccessKeyId", message: "Unknown access key" };
 
   const amzDate = input.headers.get("x-amz-date");
   if (!amzDate) return { ok: false, code: "AccessDenied", message: "Missing x-amz-date header" };
@@ -367,17 +423,19 @@ async function verifySigV4Edge(input: {
   }
 
   const contentShaHeader = input.headers.get("x-amz-content-sha256");
-  const actualBodySha = await sha256Hex(input.body);
   let payloadHash: string;
   if (contentShaHeader === "UNSIGNED-PAYLOAD") {
     payloadHash = "UNSIGNED-PAYLOAD";
-  } else if (contentShaHeader !== null) {
-    if (!constantTimeHexEqual(contentShaHeader, actualBodySha)) {
-      return { ok: false, code: "SignatureDoesNotMatch", message: "x-amz-content-sha256 mismatch" };
-    }
-    payloadHash = contentShaHeader.toLowerCase();
   } else {
-    payloadHash = actualBodySha;
+    const actualBodySha = await sha256Hex(input.body);
+    if (contentShaHeader !== null) {
+      if (!constantTimeHexEqual(contentShaHeader, actualBodySha)) {
+        return { ok: false, code: "SignatureDoesNotMatch", message: "x-amz-content-sha256 mismatch" };
+      }
+      payloadHash = contentShaHeader.toLowerCase();
+    } else {
+      payloadHash = actualBodySha;
+    }
   }
 
   const expectedSig = await computeSigV4Signature({
@@ -391,7 +449,7 @@ async function verifySigV4Edge(input: {
     dateStamp: dateStamp!,
     region: region!,
     service: service!,
-    secretAccessKey: input.secretAccessKey,
+    secretAccessKey,
   });
   if (!constantTimeHexEqual(providedSig!, expectedSig)) {
     return { ok: false, code: "SignatureDoesNotMatch", message: "Request signature mismatch" };
@@ -463,14 +521,38 @@ function buildChunkAad(salt: Uint8Array, chunkIndex: number, isFinal: boolean): 
   return aad;
 }
 
+async function decryptEdgeChunkRecord(
+  record: Uint8Array,
+  dek: Uint8Array,
+  salt: Uint8Array,
+  chunkIndex: number,
+  isFinal: boolean,
+): Promise<Uint8Array> {
+  const nonce = record.subarray(0, NONCE_BYTES);
+  const ctAndTag = record.subarray(NONCE_BYTES);
+  const chunkKey = await hkdfSubkey(dek, salt, `happbucket-chunk-v1:${chunkIndex}`);
+  return new Uint8Array(
+    await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: new Uint8Array(nonce),
+        additionalData: new Uint8Array(buildChunkAad(salt, chunkIndex, isFinal)),
+      },
+      chunkKey,
+      new Uint8Array(ctAndTag),
+    ),
+  );
+}
+
 async function openChunkedRangeEdge(
   blobs: R2BlobDriver,
   blobRef: string,
   dek: Uint8Array,
   start: number,
   end: number,
-): Promise<Uint8Array> {
-  const header = decodeChunkedHeader(await blobs.getRange(blobRef, 0, HEADER_BYTES - 1));
+  knownHeader?: { chunkSizeBytes: number; plaintextSize: number; salt: Uint8Array },
+): Promise<{ data: Uint8Array; saltHex: string }> {
+  const header = knownHeader ?? decodeChunkedHeader(await blobs.getRange(blobRef, 0, HEADER_BYTES - 1));
   const { chunkSizeBytes, plaintextSize, salt } = header;
   const numChunks = Math.ceil(plaintextSize / chunkSizeBytes);
   const firstChunk = Math.floor(start / chunkSizeBytes);
@@ -493,21 +575,7 @@ async function openChunkedRangeEdge(
     const recordLen = chunkPlainLen + CHUNK_OVERHEAD_BYTES;
     const isFinal = chunkIndex === numChunks - 1;
     const record = window.subarray(winOffset, winOffset + recordLen);
-    const nonce = record.subarray(0, NONCE_BYTES);
-    const ctAndTag = record.subarray(NONCE_BYTES);
-
-    const chunkKey = await hkdfSubkey(dek, salt, `happbucket-chunk-v1:${chunkIndex}`);
-    const plain = new Uint8Array(
-      await crypto.subtle.decrypt(
-        {
-          name: "AES-GCM",
-          iv: new Uint8Array(nonce),
-          additionalData: new Uint8Array(buildChunkAad(salt, chunkIndex, isFinal)),
-        },
-        chunkKey,
-        new Uint8Array(ctAndTag),
-      ),
-    );
+    const plain = await decryptEdgeChunkRecord(record, dek, salt, chunkIndex, isFinal);
 
     const sliceStart = Math.max(0, start - chunkPlainStart);
     const sliceEnd = Math.min(chunkPlainLen, end - chunkPlainStart + 1);
@@ -517,7 +585,45 @@ async function openChunkedRangeEdge(
     winOffset += recordLen;
   }
 
-  return out;
+  return { data: out, saltHex: bytesToHex(salt) };
+}
+
+async function openChunkedStreamEdge(
+  blobs: R2BlobDriver,
+  blobRef: string,
+  dek: Uint8Array,
+  start: number,
+  end: number,
+  knownHeader?: { chunkSizeBytes: number; plaintextSize: number; salt: Uint8Array },
+): Promise<{ stream: ReadableStream<Uint8Array>; saltHex: string }> {
+  const header = knownHeader ?? decodeChunkedHeader(await blobs.getRange(blobRef, 0, HEADER_BYTES - 1));
+  const { chunkSizeBytes, plaintextSize, salt } = header;
+  const numChunks = Math.ceil(plaintextSize / chunkSizeBytes);
+  const firstChunk = Math.floor(start / chunkSizeBytes);
+  const lastChunk = Math.floor(end / chunkSizeBytes);
+  const stride = chunkSizeBytes + CHUNK_OVERHEAD_BYTES;
+
+  let chunkIndex = firstChunk;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (chunkIndex > lastChunk) {
+        controller.close();
+        return;
+      }
+      const idx = chunkIndex++;
+      const chunkPlainStart = idx * chunkSizeBytes;
+      const chunkPlainLen = Math.min(chunkSizeBytes, plaintextSize - chunkPlainStart);
+      const recordLen = chunkPlainLen + CHUNK_OVERHEAD_BYTES;
+      const ctStart = HEADER_BYTES + idx * stride;
+      const ctEnd = ctStart + recordLen - 1;
+      const record = await blobs.getRange(blobRef, ctStart, ctEnd);
+      const plain = await decryptEdgeChunkRecord(record, dek, salt, idx, idx === numChunks - 1);
+      const sliceStart = Math.max(0, start - chunkPlainStart);
+      const sliceEnd = Math.min(chunkPlainLen, end - chunkPlainStart + 1);
+      controller.enqueue(plain.subarray(sliceStart, sliceEnd));
+    },
+  });
+  return { stream, saltHex: bytesToHex(salt) };
 }
 
 function parseByteRange(rangeHeader: string, totalSize: number): { ok: true; start: number; end: number } | { ok: false } {
@@ -569,6 +675,32 @@ export class HolochainNodeDO extends Container<Env> {
   enableInternet = true;
   sleepAfter = "2m";
   private schemaReady = false;
+  private lastLifecycle: { event: string; exitCode?: number; reason?: string; error?: string; atUtc: string } | null = null;
+
+  override onStart(): void {
+    this.lastLifecycle = { event: "onStart", atUtc: new Date().toISOString() };
+    console.log(`[HolochainNodeDO] container started (sleepAfter=${this.sleepAfter}, port=${this.defaultPort})`);
+  }
+
+  override onStop(params: { exitCode: number; reason: string }): void {
+    this.lastLifecycle = {
+      event: "onStop",
+      exitCode: params.exitCode,
+      reason: params.reason,
+      atUtc: new Date().toISOString(),
+    };
+    console.error(`[HolochainNodeDO] container stopped exitCode=${params.exitCode} reason=${params.reason}`);
+  }
+
+  override onError(error: unknown): void {
+    const msg = error instanceof Error ? error.message : String(error);
+    this.lastLifecycle = {
+      event: "onError",
+      error: msg,
+      atUtc: new Date().toISOString(),
+    };
+    console.error("[HolochainNodeDO] container error:", msg);
+  }
 
   constructor(ctx: ConstructorParameters<typeof Container<Env>>[0], env: Env) {
     super(ctx, env);
@@ -581,15 +713,21 @@ export class HolochainNodeDO extends Container<Env> {
       ADMIN_PORT: "4444",
       GATEWAY_PORT: String(this.defaultPort),
       HAPPBUCKET_INTERNAL_PORT: "8787",
+      HAPPBUCKET_BLOB_DRIVER: "r2",
+      HAPPBUCKET_TRUST_FORWARDED_HOST: "1",
       MIN_FREE_BYTES: "536870912",
       ALLOW_FRESH_INIT: env.ALLOW_FRESH_INIT ?? "1",
       AWS_ACCESS_KEY_ID: env.AWS_ACCESS_KEY_ID ?? "",
       AWS_SECRET_ACCESS_KEY: env.AWS_SECRET_ACCESS_KEY ?? "",
+      AWS_ACCESS_KEY_ID_2: env.AWS_ACCESS_KEY_ID_2 ?? "",
+      AWS_SECRET_ACCESS_KEY_2: env.AWS_SECRET_ACCESS_KEY_2 ?? "",
+      S3_CREDENTIALS_JSON: env.S3_CREDENTIALS_JSON ?? "",
       HAPPBUCKET_MASTER_KEY: env.HAPPBUCKET_MASTER_KEY ?? "",
       LAIR_PASSPHRASE: env.LAIR_PASSPHRASE ?? "",
       R2_BACKEND: "s3-aead",
       R2_BUCKET: env.R2_BUCKET ?? "happbucket-node-state",
       R2_PREFIX: env.R2_PREFIX ?? "conductor-state",
+      R2_BLOBS_PREFIX: env.R2_BLOBS_PREFIX ?? "happbucket",
       R2_ENVELOPE_KEY: env.R2_ENVELOPE_KEY ?? "",
       R2_S3_ENDPOINT: env.R2_S3_ENDPOINT ?? "",
       R2_ACCESS_KEY_ID: env.R2_ACCESS_KEY_ID ?? "",
@@ -603,7 +741,9 @@ export class HolochainNodeDO extends Container<Env> {
       CREATE TABLE IF NOT EXISTS buckets (
         bucket TEXT PRIMARY KEY,
         created_at_ms INTEGER NOT NULL
-      );
+      )
+    `);
+    this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS manifests (
         bucket TEXT NOT NULL,
         key TEXT NOT NULL,
@@ -617,12 +757,20 @@ export class HolochainNodeDO extends Container<Env> {
         chunk_size_bytes INTEGER NOT NULL,
         wrapped_dek TEXT NOT NULL,
         created_at_ms INTEGER NOT NULL,
+        header_salt TEXT,
         PRIMARY KEY (bucket, key)
-      );
+      )
+    `);
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE manifests ADD COLUMN header_salt TEXT");
+    } catch {
+      // Column already present
+    }
+    this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS revocations (
         key_id TEXT PRIMARY KEY,
         revoked_at_ms INTEGER NOT NULL
-      );
+      )
     `);
     this.schemaReady = true;
   }
@@ -643,12 +791,86 @@ export class HolochainNodeDO extends Container<Env> {
     return rows.length > 0;
   }
 
+  private upsertCachedManifest(m: CachedManifest): void {
+    this.ensureCacheSchema();
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO buckets (bucket, created_at_ms) VALUES (?, ?)",
+      m.bucket,
+      m.createdAtMs,
+    );
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO manifests (
+         bucket, key, version_id, etag, size_bytes, plaintext_sha256, blake3_root,
+         content_type, blob_ref, chunk_size_bytes, wrapped_dek, created_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      m.bucket,
+      m.key,
+      m.versionId,
+      m.etag,
+      m.sizeBytes,
+      m.plaintextSha256,
+      m.blake3Root,
+      m.contentType,
+      m.blobRef,
+      m.chunkSizeBytes,
+      m.wrappedDek,
+      m.createdAtMs,
+    );
+  }
+
+  private async syncManifestFromContainer(bucket: string, key: string): Promise<void> {
+    try {
+      const res = await this.containerFetch(
+        new Request(
+          `http://container/_internal/manifest?bucket=${encodeURIComponent(bucket)}&key=${encodeURIComponent(key)}`,
+          { method: "GET" },
+        ),
+      );
+      if (!res.ok) return;
+      const body = (await res.json()) as { ok?: boolean; manifest?: CachedManifest };
+      if (body.ok && body.manifest) {
+        this.upsertCachedManifest(body.manifest);
+      }
+    } catch {
+      // Cache sync best-effort; Holochain remains source of truth
+    }
+  }
+
+  private async syncBucketFromContainer(bucket: string): Promise<void> {
+    try {
+      const res = await this.containerFetch(
+        new Request(`http://container/_internal/list?bucket=${encodeURIComponent(bucket)}`, {
+          method: "GET",
+        }),
+      );
+      if (!res.ok) return;
+      const body = (await res.json()) as {
+        ok?: boolean;
+        bucketExists?: boolean;
+        createdAtMs?: number;
+        manifests?: CachedManifest[];
+      };
+      if (!body.ok || !body.bucketExists) return;
+      this.ensureCacheSchema();
+      this.ctx.storage.sql.exec(
+        "INSERT OR IGNORE INTO buckets (bucket, created_at_ms) VALUES (?, ?)",
+        bucket,
+        body.createdAtMs ?? Date.now(),
+      );
+      for (const m of body.manifests ?? []) {
+        this.upsertCachedManifest(m);
+      }
+    } catch {
+      // Cache sync best-effort
+    }
+  }
+
   private getCachedManifest(bucket: string, key: string): CachedManifest | null {
     this.ensureCacheSchema();
     const rows = this.ctx.storage.sql
       .exec(
         `SELECT bucket, key, version_id, etag, size_bytes, plaintext_sha256, blake3_root,
-                content_type, blob_ref, chunk_size_bytes, wrapped_dek, created_at_ms
+                content_type, blob_ref, chunk_size_bytes, wrapped_dek, created_at_ms, header_salt
          FROM manifests WHERE bucket = ? AND key = ? LIMIT 1`,
         bucket,
         key,
@@ -669,6 +891,7 @@ export class HolochainNodeDO extends Container<Env> {
       chunkSizeBytes: Number(row.chunk_size_bytes),
       wrappedDek: String(row.wrapped_dek),
       createdAtMs: Number(row.created_at_ms),
+      headerSalt: typeof row.header_salt === "string" ? row.header_salt : null,
     };
   }
 
@@ -680,14 +903,21 @@ export class HolochainNodeDO extends Container<Env> {
     maxKeys: number,
   ): string {
     this.ensureCacheSchema();
-    const rows = this.ctx.storage.sql
-      .exec(
-        `SELECT key, etag, size_bytes, created_at_ms FROM manifests
-         WHERE bucket = ? AND key LIKE ? ORDER BY key ASC`,
-        bucket,
-        `${prefix}%`,
-      )
-      .toArray() as Array<{ key: string; etag: string; size_bytes: number; created_at_ms: number }>;
+    const rows = (
+      prefix
+        ? this.ctx.storage.sql.exec(
+            `SELECT key, etag, size_bytes, created_at_ms FROM manifests
+             WHERE bucket = ? AND substr(key, 1, ?) = ? ORDER BY key ASC`,
+            bucket,
+            prefix.length,
+            prefix,
+          )
+        : this.ctx.storage.sql.exec(
+            `SELECT key, etag, size_bytes, created_at_ms FROM manifests
+             WHERE bucket = ? ORDER BY key ASC`,
+            bucket,
+          )
+    ).toArray() as Array<{ key: string; etag: string; size_bytes: number; created_at_ms: number }>;
 
     const afterMarker = continuationToken ? decodeCursor(continuationToken) : null;
     const seenPrefixes = new Set<string>();
@@ -774,6 +1004,9 @@ export class HolochainNodeDO extends Container<Env> {
       if (request.method === "HEAD") {
         return new Response(null, { status: 200, headers: { "x-happbucket-edge-cache": "hit" } });
       }
+      if (url.searchParams.has("list-type") && url.searchParams.get("list-type") !== "2") {
+        return null;
+      }
       const prefix = url.searchParams.get("prefix") ?? "";
       const delimiter = url.searchParams.get("delimiter") ?? undefined;
       const continuationToken = url.searchParams.get("continuation-token") ?? undefined;
@@ -803,14 +1036,30 @@ export class HolochainNodeDO extends Container<Env> {
       });
     }
 
+    const tEdge0 = Date.now();
     const masterHex = (this.env.HAPPBUCKET_MASTER_KEY ?? "").trim();
     if (!/^[0-9a-f]{64}$/i.test(masterHex)) return null;
     const masterKey = hexToBytes(masterHex);
     const dek = await unwrapDekWebCrypto(masterKey, bucket, key, manifest.wrappedDek);
     const blobs = new R2BlobDriver({ bucket: this.env.BLOBS, prefix: this.env.R2_BLOBS_PREFIX });
-
-    const head = await blobs.head(manifest.blobRef);
-    if (!head.exists) return null;
+    const knownHeader =
+      manifest.headerSalt && /^[0-9a-f]{32}$/i.test(manifest.headerSalt)
+        ? {
+            chunkSizeBytes: manifest.chunkSizeBytes,
+            plaintextSize: manifest.sizeBytes,
+            salt: hexToBytes(manifest.headerSalt),
+          }
+        : undefined;
+    const cacheSalt = (saltHex: string) => {
+      if (!knownHeader) {
+        this.ctx.storage.sql.exec(
+          "UPDATE manifests SET header_salt = ? WHERE bucket = ? AND key = ?",
+          saltHex,
+          bucket,
+          key,
+        );
+      }
+    };
 
     const rangeHeader = request.headers.get("range");
     if (rangeHeader) {
@@ -818,14 +1067,41 @@ export class HolochainNodeDO extends Container<Env> {
       if (!range.ok) {
         return new Response(null, { status: 416, headers: { "content-range": `bytes */${manifest.sizeBytes}` } });
       }
-      const slice = await openChunkedRangeEdge(blobs, manifest.blobRef, dek, range.start, range.end);
-      return new Response(new Uint8Array(slice), {
+      const firstChunk = Math.floor(range.start / manifest.chunkSizeBytes);
+      const lastChunk = Math.floor(range.end / manifest.chunkSizeBytes);
+      const len = range.end - range.start + 1;
+      const headers = {
+        ...commonHeaders,
+        "content-range": `bytes ${range.start}-${range.end}/${manifest.sizeBytes}`,
+        "content-length": String(len),
+      };
+      if (lastChunk - firstChunk <= 1) {
+        const { data: slice, saltHex } = await openChunkedRangeEdge(
+          blobs,
+          manifest.blobRef,
+          dek,
+          range.start,
+          range.end,
+          knownHeader,
+        );
+        cacheSalt(saltHex);
+        return new Response(new Uint8Array(slice), {
+          status: 206,
+          headers: { ...headers, "x-happbucket-edge-ms": String(Date.now() - tEdge0) },
+        });
+      }
+      const { stream, saltHex } = await openChunkedStreamEdge(
+        blobs,
+        manifest.blobRef,
+        dek,
+        range.start,
+        range.end,
+        knownHeader,
+      );
+      cacheSalt(saltHex);
+      return new Response(stream, {
         status: 206,
-        headers: {
-          ...commonHeaders,
-          "content-range": `bytes ${range.start}-${range.end}/${manifest.sizeBytes}`,
-          "content-length": String(slice.byteLength),
-        },
+        headers: { ...headers, "x-happbucket-edge-ms": String(Date.now() - tEdge0) },
       });
     }
 
@@ -836,121 +1112,213 @@ export class HolochainNodeDO extends Container<Env> {
       });
     }
 
-    const full = await openChunkedRangeEdge(blobs, manifest.blobRef, dek, 0, manifest.sizeBytes - 1);
-    return new Response(new Uint8Array(full), {
+    const totalChunks = Math.ceil(manifest.sizeBytes / manifest.chunkSizeBytes);
+    if (totalChunks <= 2) {
+      const { data: full, saltHex } = await openChunkedRangeEdge(
+        blobs,
+        manifest.blobRef,
+        dek,
+        0,
+        manifest.sizeBytes - 1,
+        knownHeader,
+      );
+      cacheSalt(saltHex);
+      return new Response(new Uint8Array(full), {
+        status: 200,
+        headers: {
+          ...commonHeaders,
+          "content-length": String(full.byteLength),
+          "x-happbucket-edge-ms": String(Date.now() - tEdge0),
+        },
+      });
+    }
+
+    const { stream, saltHex } = await openChunkedStreamEdge(
+      blobs,
+      manifest.blobRef,
+      dek,
+      0,
+      manifest.sizeBytes - 1,
+      knownHeader,
+    );
+    cacheSalt(saltHex);
+    return new Response(stream, {
       status: 200,
-      headers: { ...commonHeaders, "content-length": String(full.byteLength) },
+      headers: {
+        ...commonHeaders,
+        "content-length": String(manifest.sizeBytes),
+        "x-happbucket-edge-ms": String(Date.now() - tEdge0),
+      },
     });
   }
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    let phase = "init";
 
-    // Operator revocation endpoint updates DO SQLite immediately before forwarding
-    if (url.pathname === "/_cf/revoke-key" && request.method === "POST") {
-      this.ensureCacheSchema();
-      const body = (await request.json().catch(() => ({}))) as { keyId?: string };
-      if (!body.keyId) return Response.json({ ok: false, error: "keyId required" }, { status: 400 });
-      this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO revocations (key_id, revoked_at_ms) VALUES (?, ?)",
-        body.keyId,
-        Date.now(),
-      );
-      return Response.json({ ok: true, revokedKeyId: body.keyId });
-    }
-
-    // Zero-wake edge check for key revocation + DO SQLite/R2 read fast path
-    if (!url.pathname.startsWith("/_cf/")) {
-      const keyId = request.headers.get("x-happbucket-verified-key");
-      if (keyId && this.isKeyRevoked(keyId)) {
-        return xmlResponse(403, s3ErrorXml("AccessDenied", "Access key has been revoked", url.pathname));
-      }
-      const cachedResp = await this.tryEdgeRead(request, url).catch(() => null);
-      if (cachedResp) return cachedResp;
-    }
-
-    // Wake container for mutations, operator lifecycle calls, or cache misses
-    await this.startAndWaitForPorts({
-      ports: [this.defaultPort],
-      cancellationOptions: { portReadyTimeoutMS: 90_000 },
-    });
-
-    const resp = await this.containerFetch(request);
-    if (resp.ok) {
-      const parsed = parsePath(url.pathname);
-      if (parsed && request.method === "PUT" && parsed.key === null) {
+    try {
+      // Operator revocation endpoint updates DO SQLite immediately without waking the container
+      if (url.pathname === "/_cf/revoke-key" && request.method === "POST") {
+        phase = "revoke-key";
         this.ensureCacheSchema();
+        const body = (await request.json().catch(() => ({}))) as { keyId?: string };
+        if (!body.keyId) return Response.json({ ok: false, error: "keyId required" }, { status: 400 });
         this.ctx.storage.sql.exec(
-          "INSERT OR IGNORE INTO buckets (bucket, created_at_ms) VALUES (?, ?)",
-          parsed.bucket,
+          "INSERT OR REPLACE INTO revocations (key_id, revoked_at_ms) VALUES (?, ?)",
+          body.keyId,
           Date.now(),
         );
-      } else if (parsed && request.method === "DELETE" && parsed.key !== null) {
-        this.ensureCacheSchema();
-        this.ctx.storage.sql.exec("DELETE FROM manifests WHERE bucket = ? AND key = ?", parsed.bucket, parsed.key);
+        return Response.json({ ok: true, revokedKeyId: body.keyId });
       }
+
+      // Zero-wake edge check for key revocation + DO SQLite/R2 read fast path
+      if (!url.pathname.startsWith("/_cf/")) {
+        phase = "edge-cache-check";
+        const keyId = request.headers.get("x-happbucket-verified-key");
+        if (keyId && this.isKeyRevoked(keyId)) {
+          return xmlResponse(403, s3ErrorXml("AccessDenied", "Access key has been revoked", url.pathname));
+        }
+        const cachedResp = await this.tryEdgeRead(request, url).catch(() => null);
+        if (cachedResp) return cachedResp;
+      }
+
+      // Wake container for mutations, operator lifecycle calls, or cache misses
+      phase = "startAndWaitForPorts";
+      await this.startAndWaitForPorts({
+        ports: [this.defaultPort],
+        cancellationOptions: {
+          instanceGetTimeoutMS: 60_000,
+          portReadyTimeoutMS: 120_000,
+        },
+      });
+
+      phase = "containerFetch";
+      const resp = await this.containerFetch(request);
+      if (resp.ok && !url.pathname.startsWith("/_cf/")) {
+        phase = "cache-sync";
+        const parsed = parsePath(url.pathname);
+        if (parsed) {
+          if (request.method === "PUT" && parsed.key === null) {
+            this.ensureCacheSchema();
+            this.ctx.storage.sql.exec(
+              "INSERT OR IGNORE INTO buckets (bucket, created_at_ms) VALUES (?, ?)",
+              parsed.bucket,
+              Date.now(),
+            );
+          } else if (
+            parsed.key !== null &&
+            ((request.method === "PUT" && !url.searchParams.has("partNumber")) ||
+              (request.method === "POST" && url.searchParams.has("uploadId")))
+          ) {
+            await this.syncManifestFromContainer(parsed.bucket, parsed.key);
+          } else if (
+            request.method === "DELETE" &&
+            parsed.key !== null &&
+            !url.searchParams.has("uploadId")
+          ) {
+            this.ensureCacheSchema();
+            this.ctx.storage.sql.exec(
+              "DELETE FROM manifests WHERE bucket = ? AND key = ?",
+              parsed.bucket,
+              parsed.key,
+            );
+          } else if (request.method === "POST" && parsed.key === null && url.searchParams.has("delete")) {
+            const xmlText = await resp.text();
+            this.ensureCacheSchema();
+            for (const deletedKey of parseDeletedXmlKeys(xmlText)) {
+              this.ctx.storage.sql.exec(
+                "DELETE FROM manifests WHERE bucket = ? AND key = ?",
+                parsed.bucket,
+                deletedKey,
+              );
+            }
+            return new Response(xmlText, { status: resp.status, headers: resp.headers });
+          } else if (request.method === "GET" || request.method === "HEAD") {
+            if (parsed.key !== null) {
+              await this.syncManifestFromContainer(parsed.bucket, parsed.key);
+            } else {
+              await this.syncBucketFromContainer(parsed.bucket);
+            }
+          }
+        }
+      }
+      return resp;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[HolochainNodeDO] error at phase=${phase}:`, msg);
+      return Response.json({ ok: false, phase, error: msg, lastLifecycle: this.lastLifecycle }, { status: 500 });
     }
-    return resp;
   }
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
+    try {
+      const url = new URL(request.url);
 
-    // 1. Metadata-only probe without waking container
-    if (url.pathname === "/_cf/node-meta") {
-      const prefix = env.R2_PREFIX ?? "conductor-state";
-      const pointer = await env.NODE_STATE.get(`${prefix}/current.json`);
-      const pointerJson = pointer ? await pointer.json<Record<string, unknown>>() : null;
-      return Response.json({ ok: true, r2Prefix: prefix, r2Pointer: pointerJson });
-    }
-
-    // 2. Operator lifecycle routes
-    if (url.pathname.startsWith("/_cf/")) {
-      if (!verifyOperatorSecret(request, env.OPERATOR_SECRET ?? env.AWS_SECRET_ACCESS_KEY)) {
-        return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      // Block external access to container-internal sync routes
+      if (url.pathname.startsWith("/_internal/")) {
+        return Response.json({ code: "route_not_found" }, { status: 404 });
       }
+
+      // 1. Metadata-only probe without waking container
+      if (url.pathname === "/_cf/node-meta") {
+        const prefix = env.R2_PREFIX ?? "conductor-state";
+        const pointer = await env.NODE_STATE.get(`${prefix}/current.json`);
+        const pointerJson = pointer ? await pointer.json<Record<string, unknown>>() : null;
+        return Response.json({ ok: true, r2Prefix: prefix, r2Pointer: pointerJson });
+      }
+
+      // 2. Operator lifecycle routes
+      if (url.pathname.startsWith("/_cf/")) {
+        if (!verifyOperatorSecret(request, env.OPERATOR_SECRET ?? env.AWS_SECRET_ACCESS_KEY)) {
+          return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+        }
+        const node = getContainer(env.HOLOCHAIN_NODE, SINGLETON_NODE_NAME);
+        if (url.pathname === "/_cf/destroy" && request.method === "POST") {
+          await node.destroy();
+          return Response.json({ ok: true, destroyed: true });
+        }
+        if (
+          url.pathname === "/_cf/warm" ||
+          url.pathname === "/_cf/container-health" ||
+          url.pathname === "/_cf/checkpoint-and-stop" ||
+          url.pathname === "/_cf/revoke-key"
+        ) {
+          return await node.fetch(request);
+        }
+        return Response.json({ code: "route_not_found" }, { status: 404 });
+      }
+
+      // 3. Zero-wake Edge SigV4 verification for all S3 traffic
+      const hasBody = request.method !== "GET" && request.method !== "HEAD";
+      const bodyBytes = hasBody ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array(0);
+      const verdict = await verifySigV4Edge({
+        method: request.method,
+        url,
+        headers: request.headers,
+        body: bodyBytes,
+        credentials: resolveS3Credentials(env),
+      });
+
+      if (!verdict.ok) {
+        return xmlResponse(403, s3ErrorXml(verdict.code, verdict.message, url.pathname));
+      }
+
       const node = getContainer(env.HOLOCHAIN_NODE, SINGLETON_NODE_NAME);
-      if (url.pathname === "/_cf/destroy" && request.method === "POST") {
-        await node.destroy();
-        return Response.json({ ok: true, destroyed: true });
-      }
-      if (
-        url.pathname === "/_cf/warm" ||
-        url.pathname === "/_cf/container-health" ||
-        url.pathname === "/_cf/checkpoint-and-stop" ||
-        url.pathname === "/_cf/revoke-key"
-      ) {
-        return node.fetch(request);
-      }
-      return Response.json({ code: "route_not_found" }, { status: 404 });
+      const headers = new Headers(request.headers);
+      headers.set("x-happbucket-verified-key", verdict.accessKeyId);
+      headers.set("x-happbucket-forwarded-host", url.host);
+      const forwarded = new Request(request.url, {
+        method: request.method,
+        headers,
+        body: hasBody ? bodyBytes : undefined,
+      });
+      return await node.fetch(forwarded);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[Worker] unhandled error:", msg);
+      return Response.json({ ok: false, phase: "worker", error: msg }, { status: 500 });
     }
-
-    // 3. Zero-wake Edge SigV4 verification for all S3 traffic
-    const hasBody = request.method !== "GET" && request.method !== "HEAD";
-    const bodyBytes = hasBody ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array(0);
-    const verdict = await verifySigV4Edge({
-      method: request.method,
-      url,
-      headers: request.headers,
-      body: bodyBytes,
-      accessKeyId: env.AWS_ACCESS_KEY_ID,
-      secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-    });
-
-    if (!verdict.ok) {
-      return xmlResponse(403, s3ErrorXml(verdict.code, verdict.message, url.pathname));
-    }
-
-    const node = getContainer(env.HOLOCHAIN_NODE, SINGLETON_NODE_NAME);
-    const headers = new Headers(request.headers);
-    headers.set("x-happbucket-verified-key", verdict.accessKeyId);
-    const forwarded = new Request(request.url, {
-      method: request.method,
-      headers,
-      body: hasBody ? bodyBytes : undefined,
-    });
-    return node.fetch(forwarded);
   },
 };

@@ -224,7 +224,7 @@ async function proxyToGateway(request: Request, url: URL): Promise<Response> {
 const server = Bun.serve({
   hostname: "0.0.0.0",
   port: PORT,
-  maxRequestBodySize: 64 * 1024 * 1024,
+  maxRequestBodySize: 128 * 1024 * 1024,
   idleTimeout: 255,
   async fetch(request) {
     const url = new URL(request.url);
