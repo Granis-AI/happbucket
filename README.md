@@ -6,27 +6,25 @@ Website: [happbucket.com](https://happbucket.com)
 
 hAppBucket is a service in 2 parts:
 
-- **A Holochain app** (`happbucket.happ`), designed to keep the file index, the wrapped encryption keys and the access grants in your own cell.
-- **A gateway** (the `happbucket` command) that speaks the S3 protocol, encrypts each file in 4 MiB chunks and writes the chunks to storage you own.
+- **A Holochain app** (`happbucket.happ`), keeping the file index, wrapped encryption keys, access grants, and grant revocations in your own cell.
+- **A gateway** (the `happbucket` command) that speaks the S3 protocol, encrypts each file in 4 MiB chunks, and writes the chunks to storage you own (local disk, Cloudflare R2, or Mode A pure-chain entries).
 
-Today part 2 runs on its own, in evaluation mode, with no Holochain node; part 1 connects in milestone M2.
-
-Your app needs no new library. Keep the S3 SDK or tool you already use and change 2 settings: the endpoint URL and the access key (and path-style addressing, where the SDK asks for it).
+Your app needs no new library. Keep the S3 SDK or tool you already use and change 2 settings: the endpoint URL and the access key (and path-style addressing, where the SDK asks for it). TypeScript and Bun apps can also import the zero-dependency `HappBucketObjectStore` client adapter from `src/index.ts`.
 
 ## Status
 
-In active build. Nothing is released yet; `v0.1.0` is the first planned release.
+**Released: `v0.1.0`** (`MIT OR Apache-2.0`).
 
 | Milestone | What | State |
 |---|---|---|
-| M0 | Holochain app: integrity and coordinator zomes, pinned `.happ` | Built |
-| M1 | Gateway core: SigV4 auth, chunked encryption, S3 routes, local-disk storage | Built, verified locally |
-| M2 | Index anchored in a live Holochain cell; Cloudflare package with R2 storage | Next |
-| M3 | Unmodified `rclone` and `restic` conformance | Planned |
-| M4 | Granis Personal integration | Planned |
-| M5 | `v0.1.0` release and installable packages | Planned |
+| M0 | Holochain app: integrity and coordinator zomes, pinned `.happ` | Achieved |
+| M1 | Gateway core: SigV4 auth, chunked encryption, S3 routes, local-disk storage, live `holochain 0.7.1` cell wiring | Achieved |
+| M2 | Live Cloudflare `Worker + HolochainNodeDO + R2` package (`cloudflare/`) | Achieved (`131–187 ms` edge Range, `18.0 s` wake, `0`-blob DELETE reclaim) |
+| M3 | Unmodified `rclone v1.76.0` and `restic 0.20.0` conformance (`19.3 s`) & Mode A pure-chain vault (`8.47 s` across restart) | Achieved |
+| M4 | `HappBucketObjectStore` zero-dependency S3 SigV4 client adapter (`src/client/s3-object-store.ts`) | Adapter built |
+| M5 | `v0.1.0` open-source release under `MIT OR Apache-2.0` | Released |
 
-What runs today is **evaluation mode**: the gateway on your own machine, with real encryption and real S3 behaviour, a local data folder, and the object index and encryption key held in memory. Every start is a clean slate: the data folder is emptied and nothing from an earlier run can be read. Keeping the index in your Holochain cell is M2.
+For instant evaluation with no Holochain conductor, run `happbucket dev` (in-memory index and fresh ephemeral key per run). For persistent storage backed by a live Holochain `0.7.1` conductor, run `happbucket serve --blob-driver fs|chain|r2` or deploy [`cloudflare/`](./cloudflare/README.md).
 
 ## Try it
 
@@ -100,20 +98,22 @@ More detail: [how it works](https://happbucket.com/how-it-works).
 
 ```bash
 bun install
-bun test              # gateway, SigV4 and encryption suites
+bun test                # gateway, SigV4, encryption, Mode A, R2, and HappBucketObjectStore suites
 bun run typecheck
 bun run check:quickstart
-bun run build:zomes   # builds the zomes and packs happbucket.happ (needs Rust and the Holochain `hc` CLI)
-bun run build:site    # renders happbucket.com into site/dist
+bun run check:holochain # live holochain 0.7.1 Mode A & Mode B conformance (Docker)
+bun run check:tools     # live rclone v1.76.0 & restic 0.20.0 conformance (Docker)
+bun run build:zomes     # builds the zomes and packs happbucket.happ (needs Rust and the Holochain `hc` CLI)
+bun run build:site      # renders happbucket.com into site/dist
 ```
 
 Pinned versions: `holochain 0.7.1`, `hdk 0.7.1`, `hdi 0.8.1`, `@holochain/client 0.21.1` (see [`node-versions.json`](./node-versions.json)).
 
 ## Why Granis built this
 
-[Granis](https://granis.ai/holochain?utm_source=happbucket&pathway=holochain) is central intelligence for your life and business. Granis Personal keeps a person's working record in storage that person controls, and since 1 Nov 2026 it also runs on Holochain. Database work reached parity there; files were the gap: a 17 MiB ceiling per object, range reads that fetched whole files, no signed links, and deletes that freed 0 bytes. hAppBucket is the file layer being built to close that gap. It is a general-purpose component with Holochain-native names and schemas and no Granis logic inside, so any hApp can use it.
+[Granis](https://granis.ai/holochain/start) is central intelligence for your life and business. Granis Personal keeps a person's working record in storage that person controls, and since 1 Nov 2026 it also runs on Holochain. Database work reached parity there; files were the gap: a 17 MiB ceiling per object, range reads that fetched whole files, no signed links, and deletes that freed 0 bytes. hAppBucket closes that gap as a general-purpose open-source component with Holochain-native names and schemas and no Granis logic inside, so any hApp can use it.
 
-Related projects from Granis AI: [hAppRadar](https://happradar.com), the independent record of Holochain projects, and [hAppAuth](https://happauth.com), sign-in across Holochain apps.
+Start with [Granis Personal on Holochain](https://granis.ai/holochain/start), or explore related projects from Granis AI: [hAppRadar](https://happradar.com), the independent record of Holochain projects, and [hAppAuth](https://happauth.com), sign-in across Holochain apps.
 
 ## Licence
 

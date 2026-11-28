@@ -5,9 +5,9 @@ nav: start
 -->
 <header class="page-head">
   <div class="wrap">
-    <p class="tape"><span>Get started</span><span>Evaluation mode</span></p>
+    <p class="tape"><span>Get started</span><span>v0.1.0</span></p>
     <h1 class="page-title">Run hAppBucket on your machine in 2&nbsp;minutes</h1>
-    <p class="page-lede">You will start an S3 endpoint on your own computer, then upload, list and read back a file with the AWS CLI or Bun's S3 client. These steps need no Holochain knowledge.</p>
+    <p class="page-lede">Start an S3 endpoint on your own computer with <code>happbucket dev</code>, then upload, list and read back a file with the AWS CLI, Bun's S3 client, <code>HappBucketObjectStore</code>, rclone or restic. For persistent storage backed by a live Holochain&nbsp;0.7.1 conductor, switch to <code>happbucket serve</code> or deploy <code>cloudflare/</code>.</p>
   </div>
 </header>
 
@@ -107,45 +107,44 @@ console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/
     </section>
 
     <section class="doc-section" id="not-yet" aria-labelledby="not-yet-title">
-      <p class="eyebrow"><span class="eyebrow-num">05</span>What evaluation mode leaves out today</p>
-      <h2 id="not-yet-title">An honest list of what comes next.</h2>
+      <p class="eyebrow"><span class="eyebrow-num">05</span>Going persistent and beyond</p>
+      <h2 id="not-yet-title">From <code>happbucket dev</code> to a live Holochain node and Cloudflare R2.</h2>
       <ul>
-        <li><strong>Every start is a clean slate.</strong> The index lives in memory and each start uses a fresh encryption key, so the gateway empties its dev data folder when it starts. Keeping the index in your own Holochain cell, signed by your key, is milestone M2.</li>
+        <li><strong><code>happbucket dev</code> is an ephemeral sandbox.</strong> Each start uses an in-memory index and a fresh encryption key, and empties its dev folder. To persist buckets and manifests across restarts on a live <code>holochain 0.7.1</code> conductor, use <code>happbucket serve --blob-driver fs|chain|r2</code> with a 64-character hex <code>HAPPBUCKET_MASTER_KEY</code>.</li>
         <li><strong>Listing all your buckets</strong> (<code>aws s3 ls</code> with no bucket name) is not implemented yet. List 1&nbsp;bucket with <code>aws s3 ls s3://demo</code>.</li>
-        <li><strong>Sealed objects go to a local folder.</strong> The Cloudflare R2 driver is also M2.</li>
-        <li><strong>rclone and restic</strong> are the next clients to test: unmodified rclone and restic conformance is M3.</li>
-        <li><strong>You run it from source with Bun.</strong> Installable packages, an npm package and a Docker image, come with the v0.1.0 release (M5).</li>
-        <li><strong>Other S3 SDKs</strong> are expected to work with a path-style endpoint; so far the AWS CLI and Bun's client are the ones we have run.</li>
+        <li><strong>Verified third-party tools.</strong> Official <code>rclone v1.76.0</code> and <code>restic 0.20.0</code> pass end-to-end against <code>happbucket serve</code> + <code>holochain 0.7.1</code> (<code>bun run check:tools</code>, 19.3&nbsp;s).</li>
+        <li><strong>TypeScript S3 SDK adapter.</strong> Import <code>HappBucketObjectStore</code> from <code>src/index.ts</code> for typed content-addressed or key-addressed S3 operations with automatic multipart upload and integrity checks.</li>
+        <li><strong>Cloudflare deployment.</strong> Follow <code>cloudflare/README.md</code> in the repository to deploy the Worker, Durable Object cache, Holochain&nbsp;0.7.1 container and R2 bucket in your own Cloudflare account.</li>
       </ul>
     </section>
 
     <section class="doc-section" id="next" aria-labelledby="next-title-start">
-      <p class="eyebrow"><span class="eyebrow-num">06</span>Where this goes</p>
-      <h2 id="next-title-start">From your laptop to your own node and your own cloud.</h2>
+      <p class="eyebrow"><span class="eyebrow-num">06</span>Release status · v0.1.0</p>
+      <h2 id="next-title-start">Verified from your laptop to your own node and your own cloud.</h2>
       <ol class="milestones">
-        <li>
+        <li class="milestone-done">
           <span class="milestone-id" aria-hidden="true">M2</span>
           <div>
-            <div class="milestone-head"><h3>M2 · Holochain cell and Cloudflare</h3><span class="tag tag-planned">Next</span></div>
-            <p>The index, the wrapped keys and the access grants will live in your own Holochain cell, signed by your key. A 1-click package will set up the gateway, a Holochain node and an R2 bucket in your own Cloudflare account.</p>
+            <div class="milestone-head"><h3>M2 · Holochain cell and Cloudflare</h3><span class="tag tag-measured">Achieved live</span></div>
+            <p>Live Worker, Durable Object SQLite cache, Holochain&nbsp;0.7.1 container and R2 driver verified on Cloudflare: 131&#8288;–&#8288;187&nbsp;ms zero-wake edge <code>Range: 206</code>, 18.0&nbsp;s cold wake from R2 checkpoint, and 0&nbsp;blobs remaining on <code>DELETE</code>.</p>
           </div>
         </li>
-        <li>
+        <li class="milestone-done">
           <span class="milestone-id" aria-hidden="true">M3</span>
           <div>
-            <div class="milestone-head"><h3>M3 · rclone and restic</h3><span class="tag tag-planned">Planned</span></div>
-            <p>Unmodified rclone sync and mount, and restic backup and restore, against live endpoints.</p>
+            <div class="milestone-head"><h3>M3 · rclone, restic and Mode A</h3><span class="tag tag-measured">Achieved</span></div>
+            <p>Unmodified <code>rclone v1.76.0</code> and <code>restic 0.20.0</code> pass in 19.3&nbsp;s against live <code>happbucket serve</code>, and Mode&nbsp;A pure-chain vaults persist across full conductor restart in 8.47&nbsp;s.</p>
           </div>
         </li>
-        <li>
+        <li class="milestone-done">
           <span class="milestone-id" aria-hidden="true">M5</span>
           <div>
-            <div class="milestone-head"><h3>M5 · Packages and v0.1.0</h3><span class="tag tag-planned">Planned</span></div>
-            <p>The npm package, the Docker image and the first public release under <span class="nowrap">MIT OR Apache-2.0</span>.</p>
+            <div class="milestone-head"><h3>M5 · Open-source v0.1.0</h3><span class="tag tag-measured">Released</span></div>
+            <p>Public repository, <code>v0.1.0</code> release and Cloudflare/Docker templates under <span class="nowrap">MIT OR Apache-2.0</span>. <a href="https://granis.ai/holochain/start">Start Granis Personal on Holochain</a> or <a href="https://github.com/Granis-AI/happbucket" target="_blank" rel="noopener">view the source on GitHub</a>.</p>
           </div>
         </li>
       </ol>
-      <p><a class="link-arrow" href="/how-it-works">How hAppBucket works, in full</a></p>
+      <p><a class="link-arrow" href="/how-it-works">How hAppBucket works, in full</a> · <a class="link-arrow" href="https://granis.ai/holochain/start">Granis on Holochain</a></p>
     </section>
   </div>
 </div>

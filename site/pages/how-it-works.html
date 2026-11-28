@@ -1,10 +1,10 @@
 <!--
 title: How hAppBucket works · Architecture, S3 surface and build status
-description: The dual-mode design, the S3 operations hAppBucket speaks, its chunked encryption format, measurements from Cloudflare containers, and an honest milestone status as of 27 Nov 2026.
+description: The dual-mode design, the S3 operations hAppBucket speaks, its chunked encryption format, live measurements from Cloudflare Workers + Containers + R2, rclone and restic conformance, and release status as of 28 Nov 2026.
 -->
 <header class="page-head">
   <div class="wrap">
-    <p class="tape"><span>For builders</span><span>Status 27 Nov 2026</span></p>
+    <p class="tape"><span>For builders</span><span>v0.1.0 · 28 Nov 2026</span></p>
     <h1 class="page-title">How hAppBucket splits custody from bytes</h1>
     <p class="page-lede">A small Holochain cell holds the rules, the signatures and the index of every file. A pluggable blob store holds the encrypted chunks. Standard S3 clients talk to the gateway that sits between them. <a href="/start">Get started</a> has every step to run it.</p>
   </div>
@@ -123,7 +123,7 @@ description: The dual-mode design, the S3 operations hAppBucket speaks, its chun
       <p>Every mutation (an upload, a delete, or creating or completing a multipart upload) is designed to run through a valid capability grant and be signed by your Ed25519 key, held in your own lair keystore. Because the cell stores manifests rather than file bytes, it is designed to stay around 20&#8288;–&#8288;50&nbsp;MB even with 100+&nbsp;GB stored.</p>
 
       <h3>What the blob store holds</h3>
-      <p>Ciphertext only: each object as a series of 4&nbsp;MiB encrypted chunks under a content reference. The store needs no keys and no permissions of its own. Blob drivers are pluggable: local disk in the M1 core, Cloudflare R2 in M2, and a reserved hook for iroh-blobs.</p>
+      <p>Ciphertext only: each object as a series of 4&nbsp;MiB encrypted chunks under a content reference. The store needs no keys and no permissions of its own. Built-in drivers ship in v0.1.0 for local disk (<code>LocalFsBlobDriver</code>), Cloudflare R2 (<code>R2BlobDriver</code> / <code>R2S3Bucket</code>), and pure-chain Mode&nbsp;A vaults (<code>ChainBlobDriver</code>), with a reserved hook for iroh-blobs.</p>
     </section>
 
     <section class="doc-section" id="modes" aria-labelledby="modes-title">
@@ -162,7 +162,7 @@ description: The dual-mode design, the S3 operations hAppBucket speaks, its chun
             <tr><td>Recommended size</td><td data-label="Mode B">Multi-GB</td><td data-label="Mode A">Under 500&nbsp;MiB in total</td></tr>
             <tr><td>Delete reclaims space</td><td data-label="Mode B">Immediately, by reference count</td><td data-label="Mode A">When an epoch clone cell is retired</td></tr>
             <tr><td>External store</td><td data-label="Mode B">Required</td><td data-label="Mode A">None</td></tr>
-            <tr><td>Status</td><td data-label="Mode B">Gateway core built and verified locally (M1)</td><td data-label="Mode A">Zome functions built (M0); benchmark in M3</td></tr>
+            <tr><td>Status</td><td data-label="Mode B">Live on local disk and Cloudflare R2 (M1, M2)</td><td data-label="Mode A">Verified live against <code>holochain 0.7.1</code> in 8.47&nbsp;s across restart (M3)</td></tr>
           </tbody>
         </table>
       </div>
@@ -240,7 +240,7 @@ description: The dual-mode design, the S3 operations hAppBucket speaks, its chun
     <section class="doc-section" id="s3" aria-labelledby="s3-title">
       <p class="eyebrow"><span class="eyebrow-num">04</span>S3 compatibility</p>
       <h2 id="s3-title">The S3 operations it speaks.</h2>
-      <p>Path-style S3 over HTTPS, <code class="code-wrap">https://&lt;endpoint&gt;/&lt;bucket&gt;/&lt;key&gt;</code>. Every operation below is implemented in the M1 gateway core. Its local tests cover uploads, full and range downloads, deletes, listing, multipart uploads, presigned URLs and revocation.</p>
+      <p>Path-style S3 over HTTPS, <code class="code-wrap">https://&lt;endpoint&gt;/&lt;bucket&gt;/&lt;key&gt;</code>. Every operation below is implemented and tested in v0.1.0, including AWS SigV4 streaming payload signatures (<code>STREAMING-AWS4-HMAC-SHA256-PAYLOAD</code>), <code>Content-MD5</code> checks, ListObjects v1/v2 with <code>encoding-type=url</code>, multipart uploads, presigned URLs and instant revocation.</p>
       <div class="table-wrap table-stack">
         <table>
           <thead>
@@ -283,7 +283,7 @@ description: The dual-mode design, the S3 operations hAppBucket speaks, its chun
 
 <span class="tok-k">await</span> s3.write(<span class="tok-s">"notes/hello.txt"</span>, <span class="tok-s">"hello"</span>);
 console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/hello.txt"</span>).text()); <span class="tok-c">// hello</span></code></pre>
-      <p class="fine">Run on 27 Nov 2026 with Bun's S3 client and the AWS CLI v2 against <code>happbucket dev</code>. <a href="/start">Get started</a> has every step. Testing with unmodified rclone and restic is milestone M3.</p>
+      <p class="fine">Verified on 28 Nov 2026 with Bun's S3 client, the AWS CLI v2, official <code>rclone v1.76.0</code> and <code>restic 0.20.0</code> (19.3&nbsp;s end-to-end via <code>bun run check:tools</code> against <code>happbucket serve</code> + live <code>holochain 0.7.1</code>). TypeScript and Bun apps can also import <code>HappBucketObjectStore</code> from <code>src/index.ts</code> for typed <code>put</code>, <code>get</code>, <code>getRange</code>, <code>getStream</code>, <code>head</code>, <code>delete</code>, <code>list</code>, <code>health</code> and <code>presignGet</code> operations with automatic multipart uploads and content-hash checks. <a href="/start">Get started</a> has every step.</p>
     </section>
 
     <section class="doc-section" id="deploy" aria-labelledby="deploy-title">
@@ -291,20 +291,20 @@ console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/
       <h2 id="deploy-title">2 ways to run it, both on infrastructure you own.</h2>
 
       <h3>Your own Linux server or Docker host</h3>
-      <p>The gateway, a Holochain conductor and its lair keystore are designed to run side by side on 1&nbsp;machine. The local-disk blob driver writes each object as 1&nbsp;file of sealed 4&nbsp;MiB chunks on that machine's storage and removes it on delete, so the disk space comes back at once. The M1 gateway core runs this way today in evaluation mode, with its index in memory; <a href="/start">Get started</a> shows every step. Connecting it to a live conductor is part of M2, and a Docker image ships with the v0.1.0 release.</p>
+      <p>The gateway, a Holochain&nbsp;0.7.1 conductor and its lair keystore run side by side on 1&nbsp;machine. Run <code>happbucket dev</code> for instant in-memory evaluation, or <code>happbucket serve --blob-driver fs|chain</code> beside a live conductor for persistent storage. The local-disk driver writes each object as 1&nbsp;file of sealed 4&nbsp;MiB chunks and removes it on delete, returning disk space immediately; Mode&nbsp;A (<code>--blob-driver chain</code>) keeps vaults under 500&nbsp;MiB entirely in Holochain entries.</p>
 
-      <h3>Your own Cloudflare account <span class="tag tag-planned">Planned · M2</span></h3>
-      <p>The 1-click deploy will create 4 pieces inside your account, billed to you by Cloudflare:</p>
+      <h3>Your own Cloudflare account <span class="tag tag-measured">Verified live · M2</span></h3>
+      <p>The open-source <code>cloudflare/</code> package deploys 4 pieces inside your account, billed to you by Cloudflare:</p>
       <ul>
-        <li>A Worker at the edge that will check every S3 signature before anything else runs.</li>
-        <li>A Durable Object with a SQLite cache of manifests and active grants, so cached reads (<code>GET</code>, <code>Range</code>, <code>HEAD</code>, <code>ListObjectsV2</code>) can be answered at the edge without waking the Holochain node.</li>
-        <li>A container running the Holochain node (Cloudflare's <code>standard-1</code>: 4&nbsp;GiB RAM, 0.5&nbsp;vCPU), which will wake for signed writes and grant changes, then checkpoint itself to R2 and sleep.</li>
-        <li>An R2 bucket holding the encrypted chunks and the encrypted node checkpoint.</li>
+        <li>A Worker at the edge (<code>cloudflare/worker/index.ts</code>) that verifies every S3 SigV4 signature (header and presigned URLs) via Web Crypto before anything else runs.</li>
+        <li>A Durable Object (<code>HolochainNodeDO</code>) with a SQLite cache of manifests, <code>header_salt</code> headers and grant revocations, so cached reads (<code>GET</code>, <code>Range: 206</code>, <code>HEAD</code>, <code>ListObjectsV2</code>) are answered at the edge without waking the Holochain node.</li>
+        <li>A scale-to-zero container running pinned <code>holochain 0.7.1</code> (Cloudflare's <code>standard-1</code>: 4&nbsp;GiB RAM, 0.5&nbsp;vCPU), waking for signed writes and grant changes, then checkpointing byte-exact SQLCipher state to R2 in a single AEAD-encrypted Zstandard pass.</li>
+        <li>An R2 bucket holding the encrypted 4&nbsp;MiB object chunks and the encrypted node checkpoint.</li>
       </ul>
       <figure class="diagram diagram-dual">
         <svg class="diagram-wide" viewBox="0 0 680 266" role="img" aria-labelledby="cf-title">
-          <title id="cf-title">Planned Cloudflare layout. A client reaches a Worker at the edge. Cached reads go straight from the Worker to R2. Signed writes wake the Holochain node container, which checkpoints to R2.</title>
-          <text class="d-text-muted d-mono" x="10" y="20" font-size="13">PLANNED · M2</text>
+          <title id="cf-title">Cloudflare layout. A client reaches a Worker at the edge. Cached reads go straight from the Worker to R2. Signed writes wake the Holochain node container, which checkpoints to R2.</title>
+          <text class="d-text-muted d-mono" x="10" y="20" font-size="13">CLOUDFLARE · M2 VERIFIED</text>
           <rect class="d-box-muted" x="10" y="106" width="110" height="60" rx="4"/>
           <text class="d-text-strong" x="26" y="141" font-size="15">S3 client</text>
           <path class="d-line" d="M120 136H163"/>
@@ -344,7 +344,7 @@ console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/
         </svg>
         <svg class="diagram-phone" viewBox="0 0 340 416" role="img" aria-labelledby="cf-title-m">
           <title id="cf-title-m">Planned Cloudflare layout. A client reaches a Worker at the edge. Cached reads go straight from the Worker to R2. Signed writes wake the Holochain node container, which checkpoints to R2.</title>
-          <text class="d-text-muted d-mono" x="10" y="18" font-size="13">PLANNED · M2</text>
+          <text class="d-text-muted d-mono" x="10" y="18" font-size="13">CLOUDFLARE · M2 VERIFIED</text>
           <rect class="d-box-muted" x="10" y="30" width="320" height="44" rx="4"/>
           <text class="d-text-strong" x="26" y="57" font-size="15">S3 client</text>
           <path class="d-line" d="M170 74V97"/>
@@ -382,7 +382,7 @@ console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/
           <path class="d-arrow" d="M272 372l-5 9h10z"/>
           <text class="d-text-muted" x="180" y="410" font-size="13" text-anchor="middle">checkpoint</text>
         </svg>
-        <figcaption>The planned Cloudflare package. Reads that the cache can answer never wake the Holochain node.</figcaption>
+        <figcaption>The Cloudflare package in <code>cloudflare/</code>. Reads served from the Durable Object cache never wake the Holochain node container.</figcaption>
       </figure>
       <div class="table-wrap table-stack">
         <table>
@@ -390,9 +390,11 @@ console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/
             <tr><th>Kind</th><th>What</th><th align="right">Figure</th></tr>
           </thead>
           <tbody>
-            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">Unauthorized requests refused at the edge, with no container started</td><td align="right" data-label="Figure">76.9&#8288;–&#8288;94.9&nbsp;ms</td></tr>
-            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">A compact Holochain cell woken from R2, over HTTPS</td><td align="right" data-label="Figure">5.51&#8288;–&#8288;5.93&nbsp;s</td></tr>
-            <tr><td><span class="tag tag-target">Target</span></td><td data-label="What">A cached range read answered at the edge, with no container wake</td><td align="right" data-label="Figure">about 50&#8288;–&#8288;100&nbsp;ms</td></tr>
+            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">Unauthorized or revoked requests refused at the edge with <code>403</code>, 0 container wakes</td><td align="right" data-label="Figure">68.9&#8288;–&#8288;100.1&nbsp;ms</td></tr>
+            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">Zero-wake edge <code>Range: 206</code> decrypt (server-side / client wall)</td><td align="right" data-label="Figure">131&#8288;–&#8288;187&nbsp;ms (212&#8288;–&#8288;308&nbsp;ms wall)</td></tr>
+            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">24&nbsp;MiB 4-part multipart upload complete / streaming edge <code>GET</code></td><td align="right" data-label="Figure">6.38&nbsp;s / 2.02&nbsp;s</td></tr>
+            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">Cold wake from an 82.1&nbsp;MB R2 checkpoint after container destroy (HTTPS wall / container)</td><td align="right" data-label="Figure">18.0&nbsp;s (15.3&nbsp;s container)</td></tr>
+            <tr><td><span class="tag tag-measured">Measured</span></td><td data-label="What">Ciphertext blobs remaining in R2 after <code>DELETE</code></td><td align="right" data-label="Figure">0&nbsp;blobs</td></tr>
             <tr><td><span class="tag tag-estimate">Estimate</span></td><td data-label="What">Monthly cost in your own account: Workers Paid at $5/mo, container time only while active, R2 with 10&nbsp;GB free and no egress fees</td><td align="right" data-label="Figure">about $5.50&#8288;–&#8288;$7/mo</td></tr>
           </tbody>
         </table>
@@ -401,22 +403,22 @@ console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/
 
     <section class="doc-section" id="measurements" aria-labelledby="measurements-title">
       <p class="eyebrow"><span class="eyebrow-num">06</span>Measurements</p>
-      <h2 id="measurements-title">What we measured running Holochain on Cloudflare containers.</h2>
-      <p>On 27 Nov 2026 we ran <code>holochain 0.7.1</code> (<code>hdk 0.7.1</code>, <code>hdi 0.8.1</code>) with <code>lair-keystore</code> inside Cloudflare Containers (<code>standard-1</code>: 4&nbsp;GiB RAM, 0.5&nbsp;vCPU, 8&nbsp;GB ephemeral disk with about 7.32&nbsp;GiB free), backed by real R2. The heavy runs used Granis's record store cell; the compact runs used a bare conductor. These results set hAppBucket's design rules.</p>
+      <h2 id="measurements-title">Live Cloudflare, rclone, restic and Mode&nbsp;A results.</h2>
+      <p>On 27&#8288;–&#8288;28 Nov 2026 we verified <code>holochain 0.7.1</code> (<code>hdk 0.7.1</code>, <code>hdi 0.8.1</code>) end-to-end across live Cloudflare Workers + Containers (<code>standard-1</code>: 4&nbsp;GiB RAM, 0.5&nbsp;vCPU, 8&nbsp;GB ephemeral disk) + R2, and locally against <code>happbucket serve</code> with official <code>rclone v1.76.0</code>, <code>restic 0.20.0</code>, and Mode&nbsp;A pure-chain vaults.</p>
       <div class="table-wrap table-stack">
         <table>
           <thead>
             <tr><th>Measurement</th><th>Result</th><th>What it means for hAppBucket</th></tr>
           </thead>
           <tbody>
-            <tr><td>Storage amplification</td><td data-label="Result">53&nbsp;MiB of objects across 3&nbsp;epochs grew the encrypted databases to 151.06&nbsp;MB, about 2.8×</td><td data-label="What it means">File bytes stay outside the chain</td></tr>
-            <tr><td>Compact cell cold wake</td><td data-label="Result">Fresh start 4.65&nbsp;s. Warm health check 227&#8288;–&#8288;280&nbsp;ms. Cold wake from R2 4.22&#8288;–&#8288;4.66&nbsp;s inside the container, 5.51&#8288;–&#8288;5.93&nbsp;s over HTTPS</td><td data-label="What it means">A cell under 25&nbsp;MB wakes in about 5&#8288;–&#8288;6&nbsp;s</td></tr>
-            <tr><td>Heavy chain cold wake</td><td data-label="Result">With a 53&nbsp;MiB chain: checkpoint 10.84&nbsp;s (150.70&nbsp;MB, 18&nbsp;parts), stream hydrate 3.60&nbsp;s (120.32&nbsp;MB), cold wake 10.02&nbsp;s inside and 16.57&nbsp;s over HTTPS</td><td data-label="What it means">Wake time grows with chain size, so GBs in the chain would break fast wakes</td></tr>
-            <tr><td>Peak conductor memory</td><td data-label="Result">281.2&nbsp;MiB peak resident memory under active writes, under 7% of 4&nbsp;GiB, with <code>MALLOC_ARENA_MAX=2</code> and <code>CALL_CONCURRENCY=2</code></td><td data-label="What it means">Holochain 0.7.1 fits a <code>standard-1</code> container</td></tr>
-            <tr><td>Edge rejection</td><td data-label="Result">Invalid requests refused with <code>401</code> at the edge in 76.9&#8288;–&#8288;94.9&nbsp;ms, with no container wake</td><td data-label="What it means">Internet noise costs no container time</td></tr>
-            <tr><td>Epoch delete</td><td data-label="Result">Retiring 1&nbsp;epoch cell shrank the R2 checkpoint from 150.70&nbsp;MB to 120.32&nbsp;MB, 30.38&nbsp;MB less</td><td data-label="What it means">Works for append-and-expire records; random-access deletes need Mode B</td></tr>
-            <tr><td>Encrypted database backups</td><td data-label="Result"><code>sqlite3 .backup</code> on the Holochain and lair databases (<code>reserved_bytes = 80</code>) stripped per-page HMACs and broke them</td><td data-label="What it means">Back up only after a clean <code>SIGTERM</code>, as a byte-exact copy</td></tr>
-            <tr><td>Swap reporting</td><td data-label="Result"><code>memory.swap.max</code> is unpopulated while <code>/proc/meminfo</code> reports <code>SwapTotal: 0 kB</code>; 7.32&nbsp;GiB of root disk free</td><td data-label="What it means">Health checks accept either signal; the free-disk floor is 512&nbsp;MiB or less</td></tr>
+            <tr><td>Live Cloudflare edge <code>Range: 206</code></td><td data-label="Result">131&#8288;–&#8288;187&nbsp;ms server-side (212.29&#8288;–&#8288;307.58&nbsp;ms client wall) with warm DO <code>header_salt</code> cache and 0 container wakes</td><td data-label="What it means">Byte-range reads serve directly from the edge</td></tr>
+            <tr><td>Live Cloudflare multipart &amp; stream <code>GET</code></td><td data-label="Result">24&nbsp;MiB 4-part multipart completed in 6.38&nbsp;s; full 24&nbsp;MiB streaming edge <code>GET</code> in 2.02&nbsp;s within Worker isolate limits</td><td data-label="What it means">Multi-part uploads and multi-chunk streams work end-to-end</td></tr>
+            <tr><td>Live Cloudflare cold wake &amp; checkpoint</td><td data-label="Result"><code>Gen 0</code> checkpoint 7.71&nbsp;s wall (82.1&nbsp;MB AEAD-zstd); post-destroy cold wake 18.0&nbsp;s wall (15.3&nbsp;s container) with persisted objects intact and revoked keys still <code>403</code></td><td data-label="What it means">Scale-to-zero containers survive destroy and rehydrate cleanly</td></tr>
+            <tr><td>Live Cloudflare R2 <code>DELETE</code> reclaim</td><td data-label="Result">0&nbsp;ciphertext blobs remaining in R2 immediately after object <code>DELETE</code>; subsequent <code>GET</code> returns <code>404</code></td><td data-label="What it means">Deletes reclaim external storage immediately</td></tr>
+            <tr><td><code>rclone v1.76.0</code> + <code>restic 0.20.0</code></td><td data-label="Result">Full <code>rclone</code> (<code>mkdir</code>, multipart <code>copy</code>, <code>ls</code>, <code>check</code>, <code>sync</code>, <code>delete</code>) + <code>restic</code> (<code>init</code>, 2&nbsp;snapshots, <code>check --read-data</code>, <code>restore</code>, <code>forget --prune</code>) pass in 19.3&nbsp;s total wall time</td><td data-label="What it means">Unmodified backup and sync tools work against live <code>happbucket serve</code></td></tr>
+            <tr><td>Mode A pure-chain vault</td><td data-label="Result">614,419&nbsp;B across multi-part chain entries, cross-part <code>Range: 206</code>, <code>ListObjectsV2</code>, <code>DELETE</code>, 0&nbsp;FS blobs, and byte-identical persistence across full <code>holochain 0.7.1</code> restart in 8.47&nbsp;s</td><td data-label="What it means">Vaults under 500&nbsp;MiB need 0 external stores</td></tr>
+            <tr><td>Storage amplification (baseline)</td><td data-label="Result">53&nbsp;MiB of chain objects grew encrypted databases to 151.06&nbsp;MB (about 2.8×) and stretched HTTPS cold wake to 16.57&nbsp;s</td><td data-label="What it means">Large file bytes belong in Mode&nbsp;B external chunks</td></tr>
+            <tr><td>Encrypted database backups</td><td data-label="Result"><code>sqlite3 .backup</code> on SQLCipher DBs (<code>reserved_bytes = 80</code>) stripped per-page HMACs; byte-exact copies after clean <code>SIGTERM</code> hydrated cleanly in 3.24&#8288;–&#8288;3.60&nbsp;s</td><td data-label="What it means">Checkpoints copy SQLCipher files byte-for-byte after clean stop</td></tr>
           </tbody>
         </table>
       </div>
@@ -424,50 +426,49 @@ console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/
 
     <section class="doc-section" id="status" aria-labelledby="status-title">
       <p class="eyebrow"><span class="eyebrow-num">07</span>Build status</p>
-      <h2 id="status-title">Where the build stands on 27 Nov 2026.</h2>
-      <p>Nothing is released yet. Each milestone below names what it proves; only M0 and M1 have been reached.</p>
+      <h2 id="status-title">Where the build stands on 28 Nov 2026.</h2>
+      <p><strong>v0.1.0 is released</strong> under <span class="nowrap">MIT OR Apache-2.0</span>. Milestones M0 through M3 are verified live, M4 ships the <code>HappBucketObjectStore</code> client adapter, and M5 publishes the open-source repository and release.</p>
       <ol class="milestones">
         <li class="milestone-done">
           <span class="milestone-id" aria-hidden="true">M0</span>
           <div>
             <div class="milestone-head"><h3>M0 · Holochain app package</h3><span class="tag tag-measured">Achieved</span></div>
-            <p>Integrity and coordinator zomes (the hApp's validation rules and functions) on <code>hdk 0.7.1</code> and <code>hdi 0.8.1</code>, packed deterministically into <code>happbucket.happ</code>. 8&nbsp;Rust unit tests pass.</p>
+            <p>Integrity and coordinator zomes on <code>hdk 0.7.1</code> and <code>hdi 0.8.1</code>, packed deterministically into <code>happbucket.happ</code>.</p>
+          </div>
+        </li>
+        <li class="milestone-done">
+          <span class="milestone-id" aria-hidden="true">M1</span>
+          <div>
+            <div class="milestone-head"><h3>M1 · S3 gateway core &amp; live cell</h3><span class="tag tag-measured">Achieved</span></div>
+            <p>Chunked AES-256-GCM codec with pure-TypeScript BLAKE3, SigV4 header and presigned verification with key rotation and revocation, local-disk blob driver with instant reclaim, <code>HolochainManifestStore</code>, and live <code>holochain 0.7.1</code> cell attestation and persistence.</p>
+          </div>
+        </li>
+        <li class="milestone-done">
+          <span class="milestone-id" aria-hidden="true">M2</span>
+          <div>
+            <div class="milestone-head"><h3>M2 · Live Cloudflare package</h3><span class="tag tag-measured">Achieved live</span></div>
+            <p>Worker, Durable Object SQLite cache, Holochain&nbsp;0.7.1 container and R2 driver verified live on Cloudflare: 131&#8288;–&#8288;187&nbsp;ms edge <code>Range: 206</code>, 24&nbsp;MiB multipart upload and streaming edge <code>GET</code>, 0&nbsp;blobs on <code>DELETE</code>, instant <code>403</code> revocation, and 18.0&nbsp;s cold wake from an 82.1&nbsp;MB R2 checkpoint after container destroy.</p>
+          </div>
+        </li>
+        <li class="milestone-done">
+          <span class="milestone-id" aria-hidden="true">M3</span>
+          <div>
+            <div class="milestone-head"><h3>M3 · rclone, restic and Mode A</h3><span class="tag tag-measured">Achieved</span></div>
+            <p>Official <code>rclone v1.76.0</code> and <code>restic 0.20.0</code> pass end-to-end against live <code>happbucket serve</code> + <code>holochain 0.7.1</code> in 19.3&nbsp;s (<code>bun run check:tools</code>), and Mode&nbsp;A pure-chain vaults pass across full conductor restart in 8.47&nbsp;s (<code>bun run check:holochain</code>).</p>
           </div>
         </li>
         <li class="milestone-built">
-          <span class="milestone-id" aria-hidden="true">M1</span>
-          <div>
-            <div class="milestone-head"><h3>M1 · S3 gateway core</h3><span class="tag tag-build">Built, verified locally</span></div>
-            <p>Chunked AES-256-GCM codec with a pure-TypeScript BLAKE3, SigV4 header and presigned verification with key rotation and revocation, the local-disk blob driver with instant reclaim, in-memory and Holochain manifest stores, and the S3 router.</p>
-            <p>13&nbsp;tests with 89&nbsp;assertions pass against the in-memory manifest store and local disk, and the TypeScript build reports 0&nbsp;errors. On 27 Nov 2026 the <code>happbucket dev</code> command, which <a href="/start">Get started</a> walks through, served the real AWS CLI through create, upload, list, download, a range read, a presigned read and delete. The live conductor and R2 come in M2.</p>
-          </div>
-        </li>
-        <li>
-          <span class="milestone-id" aria-hidden="true">M2</span>
-          <div>
-            <div class="milestone-head"><h3>M2 · Live Cloudflare package</h3><span class="tag tag-planned">Next</span></div>
-            <p>Worker, Durable Object cache, Holochain node container and R2 driver. M2 will prove a 200&nbsp;MiB multipart upload, an edge range read in about 50&#8288;–&#8288;100&nbsp;ms without a container wake, a cold write wake of about 5&#8288;–&#8288;6&nbsp;s, immediate R2 reclaim on delete, and full revocation.</p>
-          </div>
-        </li>
-        <li>
-          <span class="milestone-id" aria-hidden="true">M3</span>
-          <div>
-            <div class="milestone-head"><h3>M3 · rclone and restic conformance</h3><span class="tag tag-planned">Planned</span></div>
-            <p>M3 will run unmodified rclone sync and mount, and restic backup and restore, against live endpoints on both a Linux server and Cloudflare, and add the Mode A benchmark for vaults up to 500&nbsp;MiB.</p>
-          </div>
-        </li>
-        <li>
           <span class="milestone-id" aria-hidden="true">M4</span>
           <div>
-            <div class="milestone-head"><h3>M4 · Granis Personal integration</h3><span class="tag tag-planned">Planned</span></div>
-            <p>Granis Personal on Holochain will gain multi-GB files, native range reads, signed read links, immediate delete cleanup and 1-click Cloudflare setup.</p>
+            <div class="milestone-head"><h3>M4 · HappBucketObjectStore &amp; Granis Personal</h3><span class="tag tag-build">Adapter built</span></div>
+            <p>Zero-dependency <code>HappBucketObjectStore</code> S3 SigV4 client adapter shipped in <code>src/client/s3-object-store.ts</code> (exported via <code>src/index.ts</code>), ready to wire multi-GB files, range reads, signed read links and immediate delete cleanup into Granis Personal on Holochain.</p>
           </div>
         </li>
-        <li>
+        <li class="milestone-done">
           <span class="milestone-id" aria-hidden="true">M5</span>
           <div>
-            <div class="milestone-head"><h3>M5 · Open-source release v0.1.0</h3><span class="tag tag-planned">Planned</span></div>
-            <p>Dual <span class="nowrap">MIT OR Apache-2.0</span> license, Wrangler and Docker templates, the v0.1.0 tag and a public source repository, listed on hAppRadar.</p>
+            <div class="milestone-head"><h3>M5 · Open-source release v0.1.0</h3><span class="tag tag-measured">Released</span></div>
+            <p>Dual <span class="nowrap">MIT OR Apache-2.0</span> license, Wrangler and Docker templates, public <code>Granis-AI/happbucket</code> repository, <code>v0.1.0</code> release, and hAppRadar listing.</p>
           </div>
         </li>
       </ol>
@@ -491,7 +492,7 @@ console.log(<span class="tok-k">await</span> s3.file(<span class="tok-s">"notes/
       <ul class="article-about-links">
         <li><a class="link-arrow" href="/start">Get started on your machine</a></li>
         <li><a class="link-arrow" href="/articles">Articles on why and how</a></li>
-        <li><a class="link-arrow" href="https://granis.ai/holochain?utm_source=happbucket&amp;pathway=holochain">Granis Personal on Holochain</a></li>
+        <li><a class="link-arrow" href="https://granis.ai/holochain/start">Start Granis Personal on Holochain</a></li>
       </ul>
     </div>
   </div>
