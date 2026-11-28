@@ -16,6 +16,7 @@ export function startS3Server(options: StartServerOptions) {
 
 export * from "./crypto/blake3";
 export * from "./crypto/chunked-aead";
+export * from "./holochain/cell-admin";
 export * from "./manifest/holochain";
 export * from "./manifest/memory";
 export * from "./manifest/store";
@@ -23,3 +24,4 @@ export * from "./s3/router";
 export * from "./s3/sigv4";
 export * from "./storage/driver";
 export * from "./storage/local-fs";
+export * from "./storage/r2";

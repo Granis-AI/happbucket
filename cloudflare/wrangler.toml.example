@@ -1,0 +1,36 @@
+name = "happbucket-node"
+main = "worker/index.ts"
+compatibility_date = "2026-06-01"
+
+[observability]
+enabled = true
+
+[[containers]]
+class_name = "HolochainNodeDO"
+image = "./container/Dockerfile"
+max_instances = 1
+instance_type = "standard-1"
+
+[[durable_objects.bindings]]
+name = "HOLOCHAIN_NODE"
+class_name = "HolochainNodeDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HolochainNodeDO"]
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "happbucket-blobs"
+
+[[r2_buckets]]
+binding = "NODE_STATE"
+bucket_name = "happbucket-node-state"
+
+[vars]
+SLEEP_AFTER = "2m"
+CONTAINER_HTTP_PORT = "8080"
+ALLOW_FRESH_INIT = "1"
+R2_BUCKET = "happbucket-node-state"
+R2_PREFIX = "conductor-state"
+R2_BLOBS_PREFIX = "happbucket-blobs"

@@ -13,6 +13,7 @@
   "scripts": {
     "build:site": "bun site/build.ts",
     "build:zomes": "bun run scripts/build-zomes.ts",
+    "check:holochain": "bun run scripts/check-holochain-live.ts",
     "check:quickstart": "bash scripts/quickstart-check.sh",
     "happbucket": "bun src/cli.ts",
     "test": "bun test",
