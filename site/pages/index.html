@@ -13,10 +13,7 @@ nav: home
         <a class="button button-primary" href="/start">Get started <span class="button-arrow" aria-hidden="true">→</span></a>
         <a class="button button-secondary" href="/how-it-works">How it works</a>
       </div>
-      <p class="hero-status"><span class="status-dot" aria-hidden="true"></span><span><strong>In active build.</strong> <!-- REPO-ACCESS: private -->It runs in evaluation mode on our machines today; the source opens with the first public preview.<!-- /REPO-ACCESS -->
-<!-- REPO-ACCESS: public
-It runs today on your own machine in evaluation mode. The first public release is planned as v0.1.0.
-/REPO-ACCESS --></span></p>
+      <p class="hero-status"><span class="status-dot" aria-hidden="true"></span><span><strong>In active build.</strong> It runs today on your own machine in evaluation mode. The first public release is planned as v0.1.0.</span></p>
     </div>
     <figure class="hero-figure">
       <svg class="hero-svg-wide" viewBox="0 0 600 420" role="img" aria-labelledby="hero-fig-title">
@@ -106,10 +103,7 @@ It runs today on your own machine in evaluation mode. The first public release i
       <article class="audience">
         <h3 class="audience-title">hApp developers</h3>
         <p>Upload and serve your app's files, photos and exports through the S3 SDK you already know, with access designed to follow your users' own keys.</p>
-<!-- REPO-ACCESS: private --><p class="tag">S3 gateway built · M1</p><!-- /REPO-ACCESS -->
-<!-- REPO-ACCESS: public
         <p class="tag tag-build">Try the S3 side today</p>
-/REPO-ACCESS -->
       </article>
       <article class="audience">
         <h3 class="audience-title">Self-hosters</h3>
@@ -129,30 +123,17 @@ It runs today on your own machine in evaluation mode. The first public release i
   <div class="wrap split split-even">
     <div class="split-head">
       <p class="eyebrow"><span class="eyebrow-num">03</span>The first 2 minutes</p>
-      <h2 class="section-title" id="try-title"><!-- REPO-ACCESS: private -->What your first 2&nbsp;minutes will look&nbsp;like.<!-- /REPO-ACCESS -->
-<!-- REPO-ACCESS: public
-Run it on your own machine&nbsp;today.
-/REPO-ACCESS --></h2>
+      <h2 class="section-title" id="try-title">Run it on your own machine&nbsp;today.</h2>
       <p class="body-lg">Install with Bun, make a throwaway access key and start the gateway. Then the AWS CLI or Bun's S3 client can create a bucket, upload, list and read back.</p>
       <p><a class="link-arrow" href="/start">Every step, with AWS CLI and Bun examples</a></p>
     </div>
     <div class="split-body try-body prose">
-<!-- REPO-ACCESS: private -->
-      <p class="callout callout-note">The source opens on GitHub with the first public preview. <a href="https://github.com/Granis-AI" target="_blank" rel="noopener">Follow the organisation</a> to see it land.</p>
-<pre class="cmd"><code>bun install
-export AWS_ACCESS_KEY_ID="dev-$(openssl rand -hex 4)"
-export AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 20)"
-bun run happbucket dev &amp;
-<span class="tok-c"># hAppBucket 0.1.0 is serving S3 at http://127.0.0.1:9000</span></code></pre>
-<!-- /REPO-ACCESS -->
-<!-- REPO-ACCESS: public
 <pre class="cmd"><code>git clone https://github.com/Granis-AI/happbucket &amp;&amp; cd happbucket
 bun install
 export AWS_ACCESS_KEY_ID="dev-$(openssl rand -hex 4)"
 export AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 20)"
 bun run happbucket dev &amp;
 <span class="tok-c"># hAppBucket 0.1.0 is serving S3 at http://127.0.0.1:9000</span></code></pre>
-/REPO-ACCESS -->
       <p class="eval-note"><span class="tag">Evaluation mode</span> Every start is a clean slate: the index lives in memory and each start uses a fresh encryption key. Keeping the index in your own Holochain cell is milestone M2.</p>
     </div>
   </div>

@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security problems privately, through GitHub's private vulnerability reporting: open the repository's **Security** tab and choose **Report a vulnerability**. Reports reach the maintainers only.
+Please report security problems privately through GitHub's private vulnerability reporting (open the repository's **Security** tab and choose **Report a vulnerability**) or by email at **security@happbucket.com**. Reports reach the maintainers only.
 
 Please do not open a public issue for a security problem.
 
