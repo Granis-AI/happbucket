@@ -316,4 +316,65 @@ describe("hAppBucket Live HTTP S3 Gateway", () => {
       "revoke_grant",
     ]);
   });
+
+  test("HolochainManifestStore serializes concurrent source-chain write zome calls", async () => {
+    let activeWrites = 0;
+    let maxConcurrentWrites = 0;
+    const mockCaller: ZomeCaller = {
+      async callZome<T>(fnName: string, payload: unknown): Promise<T> {
+        activeWrites += 1;
+        maxConcurrentWrites = Math.max(maxConcurrentWrites, activeWrites);
+        await Bun.sleep(10);
+        activeWrites -= 1;
+        if (fnName === "put_manifest") {
+          const p = payload as Record<string, unknown>;
+          return { ...p, anchor: "a", action: new Uint8Array(36) } as T;
+        }
+        return { sha256: "a".repeat(64), size_bytes: 4 } as T;
+      },
+      async close() {},
+    };
+
+    const hcStore = new HolochainManifestStore(mockCaller);
+    await Promise.all([
+      hcStore.putManifest({
+        bucket: "b1",
+        key: "k1",
+        versionId: "v1",
+        etag: '"e1"',
+        sizeBytes: 4,
+        plaintextSha256: "a".repeat(64),
+        blake3Root: "b".repeat(64),
+        contentType: "text/plain",
+        blobRef: "blob://1",
+        chunkSizeBytes: 65536,
+        wrappedDek: "v1:a:b",
+        createdAtMs: 1700000000000,
+      }),
+      hcStore.putManifest({
+        bucket: "b1",
+        key: "k2",
+        versionId: "v2",
+        etag: '"e2"',
+        sizeBytes: 4,
+        plaintextSha256: "a".repeat(64),
+        blake3Root: "b".repeat(64),
+        contentType: "text/plain",
+        blobRef: "blob://2",
+        chunkSizeBytes: 65536,
+        wrappedDek: "v1:a:b",
+        createdAtMs: 1700000000001,
+      }),
+      hcStore.putPart({
+        bucket: "chain-blobs",
+        key: "a".repeat(64),
+        uploadId: "up1",
+        partNumber: 1,
+        data: new Uint8Array([1, 2, 3, 4]),
+        sha256: "a".repeat(64),
+      }),
+    ]);
+
+    expect(maxConcurrentWrites).toBe(1);
+  });
 });

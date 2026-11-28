@@ -31,6 +31,7 @@ export type SigV4VerifyResult =
       region: string;
       service: string;
       grantTag?: string;
+      decodedBody?: Uint8Array;
     }
   | {
       ok: false;
@@ -311,10 +312,13 @@ async function verifyHeaderSigV4(
   }
 
   const contentShaHeader = ctx.headers.get("x-amz-content-sha256");
-  const actualBodySha = sha256Hex(ctx.body);
+  const isStreamingPayload = contentShaHeader === "STREAMING-AWS4-HMAC-SHA256-PAYLOAD";
+  const actualBodySha = isStreamingPayload ? "" : sha256Hex(ctx.body);
   let payloadHash: string;
   if (contentShaHeader === "UNSIGNED-PAYLOAD") {
     payloadHash = "UNSIGNED-PAYLOAD";
+  } else if (isStreamingPayload) {
+    payloadHash = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD";
   } else if (contentShaHeader !== null) {
     if (!constantTimeHexEqual(contentShaHeader, actualBodySha)) {
       return {
@@ -366,6 +370,22 @@ async function verifyHeaderSigV4(
     };
   }
 
+  let decodedBody: Uint8Array | undefined;
+  if (isStreamingPayload) {
+    const streamed = verifyAndDecodeAwsChunked({
+      body: ctx.body,
+      seedSignature: expectedSig,
+      amzDate,
+      scope: `${dateStamp}/${region}/${service}/aws4_request`,
+      signingKey: deriveSigningKey(cred.secretAccessKey, dateStamp, region, service),
+      expectedDecodedLengthHeader: ctx.headers.get("x-amz-decoded-content-length"),
+    });
+    if (!streamed.ok) {
+      return streamed;
+    }
+    decodedBody = streamed.decodedBody;
+  }
+
   return {
     ok: true,
     mode: "header",
@@ -373,7 +393,138 @@ async function verifyHeaderSigV4(
     region,
     service,
     grantTag: cred.grantTag,
+    ...(decodedBody !== undefined ? { decodedBody } : {}),
   };
+}
+
+const EMPTY_PAYLOAD_SHA256 = sha256Hex(new Uint8Array(0));
+
+function findCrLf(buf: Uint8Array, from: number): number {
+  for (let i = from; i < buf.byteLength - 1; i++) {
+    if (buf[i] === 0x0d && buf[i + 1] === 0x0a) return i;
+  }
+  return -1;
+}
+
+function verifyAndDecodeAwsChunked(input: {
+  body: Uint8Array;
+  seedSignature: string;
+  amzDate: string;
+  scope: string;
+  signingKey: Uint8Array;
+  expectedDecodedLengthHeader: string | null;
+}):
+  | { ok: true; decodedBody: Uint8Array }
+  | { ok: false; code: "SignatureDoesNotMatch" | "AuthorizationHeaderMalformed"; message: string } {
+  const { body } = input;
+  const chunks: Uint8Array[] = [];
+  let totalDecoded = 0;
+  let prevSig = input.seedSignature.toLowerCase();
+  let pos = 0;
+  let sawTerminator = false;
+
+  while (pos < body.byteLength) {
+    const lineEnd = findCrLf(body, pos);
+    if (lineEnd === -1) {
+      return {
+        ok: false,
+        code: "AuthorizationHeaderMalformed",
+        message: "Malformed aws-chunked header line",
+      };
+    }
+    const headerLine = new TextDecoder().decode(body.subarray(pos, lineEnd));
+    pos = lineEnd + 2;
+
+    const match = /^([0-9a-fA-F]+)(?:;.*?)?;chunk-signature=([0-9a-fA-F]{64})$/.exec(headerLine) ??
+      /^([0-9a-fA-F]+);chunk-signature=([0-9a-fA-F]{64})(?:;.*)?$/.exec(headerLine);
+    if (!match) {
+      return {
+        ok: false,
+        code: "AuthorizationHeaderMalformed",
+        message: "Invalid aws-chunked chunk metadata line",
+      };
+    }
+
+    const chunkLen = Number.parseInt(match[1], 16);
+    const providedChunkSig = match[2];
+    if (!Number.isSafeInteger(chunkLen) || chunkLen < 0) {
+      return {
+        ok: false,
+        code: "AuthorizationHeaderMalformed",
+        message: "Invalid aws-chunked chunk size",
+      };
+    }
+
+    if (pos + chunkLen + 2 > body.byteLength) {
+      return {
+        ok: false,
+        code: "AuthorizationHeaderMalformed",
+        message: "Truncated aws-chunked payload",
+      };
+    }
+
+    const chunkData = body.subarray(pos, pos + chunkLen);
+    if (body[pos + chunkLen] !== 0x0d || body[pos + chunkLen + 1] !== 0x0a) {
+      return {
+        ok: false,
+        code: "AuthorizationHeaderMalformed",
+        message: "Missing CRLF after aws-chunked chunk data",
+      };
+    }
+    pos += chunkLen + 2;
+
+    const stringToSign = [
+      "AWS4-HMAC-SHA256-PAYLOAD",
+      input.amzDate,
+      input.scope,
+      prevSig,
+      EMPTY_PAYLOAD_SHA256,
+      sha256Hex(chunkData),
+    ].join("\n");
+    const expectedChunkSig = hmacHex(input.signingKey, stringToSign);
+    if (!constantTimeHexEqual(providedChunkSig, expectedChunkSig)) {
+      return {
+        ok: false,
+        code: "SignatureDoesNotMatch",
+        message: "aws-chunked chunk signature mismatch",
+      };
+    }
+    prevSig = expectedChunkSig;
+
+    if (chunkLen === 0) {
+      sawTerminator = true;
+      break;
+    }
+    chunks.push(chunkData);
+    totalDecoded += chunkLen;
+  }
+
+  if (!sawTerminator) {
+    return {
+      ok: false,
+      code: "AuthorizationHeaderMalformed",
+      message: "Missing terminating 0-length aws-chunked frame",
+    };
+  }
+
+  if (input.expectedDecodedLengthHeader !== null) {
+    const expectedLen = Number(input.expectedDecodedLengthHeader);
+    if (!Number.isInteger(expectedLen) || expectedLen !== totalDecoded) {
+      return {
+        ok: false,
+        code: "AuthorizationHeaderMalformed",
+        message: "x-amz-decoded-content-length does not match decoded payload size",
+      };
+    }
+  }
+
+  const decodedBody = new Uint8Array(totalDecoded);
+  let offset = 0;
+  for (const c of chunks) {
+    decodedBody.set(c, offset);
+    offset += c.byteLength;
+  }
+  return { ok: true, decodedBody };
 }
 
 async function verifyPresignedSigV4(

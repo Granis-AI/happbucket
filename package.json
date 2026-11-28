@@ -10,11 +10,16 @@
   },
   "private": true,
   "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "build:site": "bun site/build.ts",
     "build:zomes": "bun run scripts/build-zomes.ts",
     "check:holochain": "bun run scripts/check-holochain-live.ts",
     "check:quickstart": "bash scripts/quickstart-check.sh",
+    "check:tools": "bun run scripts/check-rclone-restic.ts",
     "happbucket": "bun src/cli.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"

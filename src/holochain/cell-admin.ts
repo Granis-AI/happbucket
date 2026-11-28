@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   type AdminWebsocket,
@@ -72,9 +73,12 @@ export async function ensureHappBucketCell(
     let appInfo = apps.find((app) => app.installed_app_id === appId);
 
     if (!appInfo) {
+      const source = existsSync(happPath)
+        ? { type: "bytes" as const, value: new Uint8Array(readFileSync(happPath)) }
+        : { type: "path" as const, value: happPath };
       try {
         appInfo = await admin.installApp({
-          source: { type: "path", value: happPath },
+          source,
           installed_app_id: appId,
         });
       } catch (err) {

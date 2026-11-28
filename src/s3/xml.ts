@@ -1,4 +1,5 @@
 import type { ListManifestsResult } from "../manifest/store";
+import { encodeRfc3986 } from "./sigv4";
 
 export function escapeXml(value: string): string {
   return value
@@ -7,6 +8,17 @@ export function escapeXml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+function encodeS3UrlValue(value: string): string {
+  return value
+    .split("/")
+    .map((seg) => encodeRfc3986(seg))
+    .join("/");
+}
+
+function formatListValue(value: string, encodingType?: "url"): string {
+  return escapeXml(encodingType === "url" ? encodeS3UrlValue(value) : value);
 }
 
 export function s3ErrorXml(code: string, message: string, resource = ""): string {
@@ -22,16 +34,30 @@ export function s3ErrorXml(code: string, message: string, resource = ""): string
     .join("\n");
 }
 
+export function bucketLocationXml(region = ""): string {
+  if (!region || region === "us-east-1") {
+    return [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>',
+    ].join("\n");
+  }
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${escapeXml(region)}</LocationConstraint>`,
+  ].join("\n");
+}
+
 export function listObjectsV2Xml(
   result: ListManifestsResult,
-  opts: { maxKeys: number; continuationToken?: string },
+  opts: { maxKeys: number; continuationToken?: string; encodingType?: "url" },
 ): string {
+  const enc = opts.encodingType;
   const keyCount = result.manifests.length + result.commonPrefixes.length;
   const contentsXml = result.manifests
     .map((m) =>
       [
         "  <Contents>",
-        `    <Key>${escapeXml(m.key)}</Key>`,
+        `    <Key>${formatListValue(m.key, enc)}</Key>`,
         `    <LastModified>${new Date(m.createdAtMs).toISOString()}</LastModified>`,
         `    <ETag>${escapeXml(m.etag)}</ETag>`,
         `    <Size>${m.sizeBytes}</Size>`,
@@ -43,9 +69,11 @@ export function listObjectsV2Xml(
 
   const commonPrefixesXml = result.commonPrefixes
     .map((p) =>
-      ["  <CommonPrefixes>", `    <Prefix>${escapeXml(p)}</Prefix>`, "  </CommonPrefixes>"].join(
-        "\n",
-      ),
+      [
+        "  <CommonPrefixes>",
+        `    <Prefix>${formatListValue(p, enc)}</Prefix>`,
+        "  </CommonPrefixes>",
+      ].join("\n"),
     )
     .join("\n");
 
@@ -53,16 +81,67 @@ export function listObjectsV2Xml(
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">',
     `  <Name>${escapeXml(result.bucket)}</Name>`,
-    `  <Prefix>${escapeXml(result.prefix)}</Prefix>`,
-    result.delimiter ? `  <Delimiter>${escapeXml(result.delimiter)}</Delimiter>` : "",
+    `  <Prefix>${formatListValue(result.prefix, enc)}</Prefix>`,
+    result.delimiter ? `  <Delimiter>${formatListValue(result.delimiter, enc)}</Delimiter>` : "",
     opts.continuationToken
       ? `  <ContinuationToken>${escapeXml(opts.continuationToken)}</ContinuationToken>`
       : "",
+    enc === "url" ? "  <EncodingType>url</EncodingType>" : "",
     `  <KeyCount>${keyCount}</KeyCount>`,
     `  <MaxKeys>${opts.maxKeys}</MaxKeys>`,
     `  <IsTruncated>${result.isTruncated ? "true" : "false"}</IsTruncated>`,
     result.nextContinuationToken
       ? `  <NextContinuationToken>${escapeXml(result.nextContinuationToken)}</NextContinuationToken>`
+      : "",
+    contentsXml,
+    commonPrefixesXml,
+    "</ListBucketResult>",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function listObjectsV1Xml(
+  result: ListManifestsResult,
+  opts: { maxKeys: number; marker?: string; nextMarker?: string; encodingType?: "url" },
+): string {
+  const enc = opts.encodingType;
+  const contentsXml = result.manifests
+    .map((m) =>
+      [
+        "  <Contents>",
+        `    <Key>${formatListValue(m.key, enc)}</Key>`,
+        `    <LastModified>${new Date(m.createdAtMs).toISOString()}</LastModified>`,
+        `    <ETag>${escapeXml(m.etag)}</ETag>`,
+        `    <Size>${m.sizeBytes}</Size>`,
+        "    <StorageClass>STANDARD</StorageClass>",
+        "  </Contents>",
+      ].join("\n"),
+    )
+    .join("\n");
+
+  const commonPrefixesXml = result.commonPrefixes
+    .map((p) =>
+      [
+        "  <CommonPrefixes>",
+        `    <Prefix>${formatListValue(p, enc)}</Prefix>`,
+        "  </CommonPrefixes>",
+      ].join("\n"),
+    )
+    .join("\n");
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">',
+    `  <Name>${escapeXml(result.bucket)}</Name>`,
+    `  <Prefix>${formatListValue(result.prefix, enc)}</Prefix>`,
+    opts.marker ? `  <Marker>${formatListValue(opts.marker, enc)}</Marker>` : "  <Marker></Marker>",
+    result.delimiter ? `  <Delimiter>${formatListValue(result.delimiter, enc)}</Delimiter>` : "",
+    enc === "url" ? "  <EncodingType>url</EncodingType>" : "",
+    `  <MaxKeys>${opts.maxKeys}</MaxKeys>`,
+    `  <IsTruncated>${result.isTruncated ? "true" : "false"}</IsTruncated>`,
+    result.isTruncated && opts.nextMarker
+      ? `  <NextMarker>${formatListValue(opts.nextMarker, enc)}</NextMarker>`
       : "",
     contentsXml,
     commonPrefixesXml,
@@ -147,8 +226,17 @@ export function parseDeleteObjectsKeys(xml: string): string[] {
   return keys;
 }
 
+export function parseDeleteObjectsRequest(xml: string): { keys: string[]; quiet: boolean } {
+  const quiet = /<Quiet>\s*true\s*<\/Quiet>/i.test(xml);
+  return { keys: parseDeleteObjectsKeys(xml), quiet };
+}
+
 function unescapeXml(value: string): string {
   return value
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&lt;/g, "<")

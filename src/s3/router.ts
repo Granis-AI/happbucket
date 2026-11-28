@@ -12,16 +12,19 @@ import {
   openChunkedRange,
   sealChunkedObject,
 } from "../crypto/chunked-aead";
+import { encodeContinuationToken } from "../manifest/memory";
 import type { ManifestStore, ObjectManifestRecord } from "../manifest/store";
 import type { BlobDriver } from "../storage/driver";
 import { type S3Credential, verifySigV4Request } from "./sigv4";
 import {
+  bucketLocationXml,
   completeMultipartUploadXml,
   deleteObjectsXml,
   initiateMultipartUploadXml,
+  listObjectsV1Xml,
   listObjectsV2Xml,
   parseCompleteMultipartParts,
-  parseDeleteObjectsKeys,
+  parseDeleteObjectsRequest,
   s3ErrorXml,
 } from "./xml";
 
@@ -165,6 +168,24 @@ function md5Hex(data: Uint8Array): string {
   return createHash("md5").update(data).digest("hex");
 }
 
+function md5Base64(data: Uint8Array): string {
+  return createHash("md5").update(data).digest("base64");
+}
+
+function verifyContentMd5(headers: Headers, payload: Uint8Array, resource: string): Response | null {
+  const expected = headers.get("content-md5");
+  if (!expected) return null;
+  if (md5Base64(payload) !== expected.trim()) {
+    return errorResponse(
+      400,
+      "BadDigest",
+      "The Content-MD5 you specified did not match what we received.",
+      resource,
+    );
+  }
+  return null;
+}
+
 function sha256Hex(data: Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
 }
@@ -228,6 +249,15 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
 
   return async function handleRequest(req: Request): Promise<Response> {
     const url = new URL(req.url);
+    try {
+      return await dispatchRequest(req, url);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return errorResponse(500, "InternalError", message, url.pathname);
+    }
+  };
+
+  async function dispatchRequest(req: Request, url: URL): Promise<Response> {
     const body = new Uint8Array(await req.arrayBuffer());
 
     const auth = await verifySigV4Request({
@@ -246,6 +276,8 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
     if (!auth.ok) {
       return errorResponse(403, auth.code, auth.message, url.pathname);
     }
+
+    const requestBody = auth.decodedBody ?? body;
 
     const parsed = parsePath(url.pathname);
     if (!parsed) {
@@ -277,16 +309,50 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
       }
 
       if (req.method === "GET") {
-        const listType = url.searchParams.get("list-type");
-        if (listType !== "2" && url.searchParams.has("list-type")) {
-          return errorResponse(400, "InvalidArgument", "Only list-type=2 is supported", url.pathname);
+        if (url.searchParams.has("location")) {
+          return xmlResponse(200, bucketLocationXml(auth.region));
         }
+        const listType = url.searchParams.get("list-type");
+        if (listType !== null && listType !== "2") {
+          return errorResponse(400, "InvalidArgument", "Only list-type=2 or ListObjects v1 is supported", url.pathname);
+        }
+        const encodingRaw = url.searchParams.get("encoding-type");
+        if (encodingRaw !== null && encodingRaw !== "url") {
+          return errorResponse(400, "InvalidArgument", `Invalid EncodingType: ${encodingRaw}`, url.pathname);
+        }
+        const encodingType = encodingRaw === "url" ? ("url" as const) : undefined;
         const prefix = url.searchParams.get("prefix") ?? "";
-        const delimiter = url.searchParams.get("delimiter") ?? undefined;
-        const continuationToken = url.searchParams.get("continuation-token") ?? undefined;
+        const delimiterRaw = url.searchParams.get("delimiter");
+        const delimiter = delimiterRaw && delimiterRaw.length > 0 ? delimiterRaw : undefined;
         const maxKeysRaw = url.searchParams.get("max-keys");
         const maxKeys = maxKeysRaw ? Math.max(1, Math.min(1000, Number(maxKeysRaw) || 1000)) : 1000;
 
+        if (listType === "2") {
+          const continuationToken = url.searchParams.get("continuation-token") ?? undefined;
+          try {
+            const result = await config.manifestStore.listManifests({
+              bucket,
+              prefix,
+              delimiter,
+              continuationToken,
+              maxKeys,
+            });
+            return xmlResponse(
+              200,
+              listObjectsV2Xml(result, { maxKeys, continuationToken, encodingType }),
+            );
+          } catch (err) {
+            return errorResponse(400, "InvalidArgument", (err as Error).message, url.pathname);
+          }
+        }
+
+        // ListObjects v1 (uses `marker` / `NextMarker`)
+        const marker = url.searchParams.get("marker") ?? undefined;
+        const continuationToken = marker
+          ? marker.startsWith("hb1:")
+            ? marker
+            : encodeContinuationToken(marker)
+          : undefined;
         try {
           const result = await config.manifestStore.listManifests({
             bucket,
@@ -295,14 +361,30 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
             continuationToken,
             maxKeys,
           });
-          return xmlResponse(200, listObjectsV2Xml(result, { maxKeys, continuationToken }));
+          let nextMarker: string | undefined;
+          if (result.isTruncated) {
+            const lastManifest = result.manifests[result.manifests.length - 1]?.key;
+            const lastPrefix = result.commonPrefixes[result.commonPrefixes.length - 1];
+            nextMarker =
+              lastManifest && lastPrefix
+                ? lastManifest > lastPrefix
+                  ? lastManifest
+                  : lastPrefix
+                : lastManifest ?? lastPrefix;
+          }
+          return xmlResponse(
+            200,
+            listObjectsV1Xml(result, { maxKeys, marker, nextMarker, encodingType }),
+          );
         } catch (err) {
           return errorResponse(400, "InvalidArgument", (err as Error).message, url.pathname);
         }
       }
 
       if (req.method === "POST" && url.searchParams.has("delete")) {
-        const keys = parseDeleteObjectsKeys(new TextDecoder().decode(body));
+        const md5Err = verifyContentMd5(req.headers, requestBody, url.pathname);
+        if (md5Err) return md5Err;
+        const { keys, quiet } = parseDeleteObjectsRequest(new TextDecoder().decode(requestBody));
         const deleted: string[] = [];
         for (const targetKey of keys) {
           if (!isValidObjectKey(targetKey)) continue;
@@ -311,7 +393,9 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
           if (retired && manifest) {
             await config.blobDriver.delete(manifest.blobRef);
           }
-          deleted.push(targetKey);
+          if (!quiet) {
+            deleted.push(targetKey);
+          }
         }
         return xmlResponse(200, deleteObjectsXml(deleted));
       }
@@ -339,6 +423,8 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
 
     // Multipart upload part: PUT /<bucket>/<key>?partNumber=N&uploadId=ID
     if (req.method === "PUT" && url.searchParams.has("partNumber") && url.searchParams.has("uploadId")) {
+      const md5Err = verifyContentMd5(req.headers, requestBody, url.pathname);
+      if (md5Err) return md5Err;
       const uploadId = url.searchParams.get("uploadId")!;
       const partNumber = Number(url.searchParams.get("partNumber"));
       const session = await config.manifestStore.getMultipartUpload(uploadId);
@@ -348,14 +434,14 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
       if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) {
         return errorResponse(400, "InvalidArgument", "Part number must be an integer between 1 and 10000", url.pathname);
       }
-      const etag = `"${md5Hex(body)}"`;
+      const etag = `"${md5Hex(requestBody)}"`;
       await config.manifestStore.putMultipartPart({
         uploadId,
         partNumber,
         etag,
-        sha256: sha256Hex(body),
-        sizeBytes: body.byteLength,
-        data: body,
+        sha256: sha256Hex(requestBody),
+        sizeBytes: requestBody.byteLength,
+        data: requestBody,
       });
       return new Response(null, {
         status: 200,
@@ -373,7 +459,7 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
 
       let requestedParts: Array<{ partNumber: number; etag: string }>;
       try {
-        requestedParts = parseCompleteMultipartParts(new TextDecoder().decode(body));
+        requestedParts = parseCompleteMultipartParts(new TextDecoder().decode(requestBody));
       } catch (err) {
         return errorResponse(400, "MalformedXML", (err as Error).message, url.pathname);
       }
@@ -448,12 +534,14 @@ export function createS3Router(config: S3GatewayConfig): (req: Request) => Promi
 
     // Standard PutObject
     if (req.method === "PUT") {
+      const md5Err = verifyContentMd5(req.headers, requestBody, url.pathname);
+      if (md5Err) return md5Err;
       const contentType = req.headers.get("content-type") ?? "application/octet-stream";
-      const etag = `"${md5Hex(body)}"`;
+      const etag = `"${md5Hex(requestBody)}"`;
       const manifest = await sealAndAnchorObject({
         bucket,
         key,
-        body,
+        body: requestBody,
         contentType,
         etag,
       });

@@ -19,6 +19,7 @@ import { MemoryManifestStore } from "./manifest/memory";
 import { createS3Router } from "./s3/router";
 import type { S3Credential } from "./s3/sigv4";
 import type { BlobDriver } from "./storage/driver";
+import { ChainBlobDriver } from "./storage/chain-blob";
 import { LocalFsBlobDriver } from "./storage/local-fs";
 import { R2BlobDriver } from "./storage/r2";
 import { R2S3Bucket } from "./storage/r2-s3";
@@ -50,7 +51,7 @@ Keys    Set an access key pair in the environment before starting:
 `;
 
 const DEV_FLAGS = ["port", "host", "data"] as const;
-const SERVE_FLAGS = ["port", "host", "data", "blob-driver", "admin-url", "happ", "master-key-file"] as const;
+const SERVE_FLAGS = ["port", "host", "data", "blob-driver", "admin-url", "app-port", "happ", "master-key-file"] as const;
 const DEV_MARKER = ".happbucket-dev";
 
 /** Strict flag parsing: `--name value` or `--name=value`; anything unrecognised is an error. */
@@ -185,9 +186,22 @@ function readAllCredentialsFromEnv(): S3Credential[] {
   return credentials;
 }
 
-function createServeBlobDriver(mode: string, dataDir: string): { blobDriver: BlobDriver; label: string } {
+function createServeBlobDriver(
+  mode: string,
+  dataDir: string,
+  manifestStore?: HolochainManifestStore,
+): { blobDriver: BlobDriver; label: string } {
   if (mode === "local-fs") {
     return { blobDriver: new LocalFsBlobDriver(dataDir), label: `local-fs (${dataDir})` };
+  }
+  if (mode === "chain") {
+    if (!manifestStore) {
+      throw new Error("--blob-driver chain requires connected Holochain manifestStore");
+    }
+    return {
+      blobDriver: new ChainBlobDriver({ manifestStore }),
+      label: "chain (Mode A pure Holochain source chain parts)",
+    };
   }
   if (mode === "r2") {
     const endpoint = process.env.R2_S3_ENDPOINT?.trim() ?? "";
@@ -204,7 +218,7 @@ function createServeBlobDriver(mode: string, dataDir: string): { blobDriver: Blo
       label: `r2 (${bucket}/${prefix ? `${prefix.replace(/^\/+|\/+$/g, "")}/` : ""}blobs/)`,
     };
   }
-  fail(`unknown --blob-driver "${mode}". Expected local-fs or r2`);
+  fail(`unknown --blob-driver "${mode}". Expected local-fs, r2, or chain`);
 }
 
 function readMasterKey(masterKeyFile?: string): Uint8Array {
@@ -287,6 +301,11 @@ async function serve(args: string[]): Promise<void> {
   const host = flags.host ?? process.env.HOST ?? "127.0.0.1";
   const dataDir = resolve(flags.data ?? "./happbucket-data");
   const adminUrl = flags["admin-url"] ?? process.env.HOLOCHAIN_ADMIN_URL ?? "ws://127.0.0.1:4444";
+  const appPortRaw = flags["app-port"] ?? process.env.HOLOCHAIN_APP_PORT;
+  const appPort = appPortRaw ? Number(appPortRaw) : undefined;
+  if (appPort !== undefined && (!Number.isInteger(appPort) || appPort < 1 || appPort > 65535)) {
+    fail("--app-port must be between 1 and 65535");
+  }
   const happPath = resolve(flags.happ ?? "./dist/happbucket/happbucket.happ");
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`--port must be between 1 and 65535`);
   if (!existsSync(happPath)) fail(`hApp bundle not found: ${happPath}`);
@@ -296,11 +315,11 @@ async function serve(args: string[]): Promise<void> {
   const masterKey = readMasterKey(flags["master-key-file"]);
 
   mkdirSync(dataDir, { recursive: true });
-  const { blobDriver, label: blobDriverLabel } = createServeBlobDriver(blobDriverMode, dataDir);
 
   const cell = await ensureHappBucketCell({
     adminUrl,
     happPath,
+    ...(appPort !== undefined ? { appPort } : {}),
   });
 
   let manifestStore: HolochainManifestStore;
@@ -311,6 +330,20 @@ async function serve(args: string[]): Promise<void> {
       cellId: cell.cellId,
     });
   } catch (err) {
+    await cell.closeAdmin().catch(() => undefined);
+    throw err;
+  }
+
+  let blobDriver: BlobDriver;
+  let blobDriverLabel: string;
+  try {
+    ({ blobDriver, label: blobDriverLabel } = createServeBlobDriver(
+      blobDriverMode,
+      dataDir,
+      manifestStore,
+    ));
+  } catch (err) {
+    await manifestStore.close().catch(() => undefined);
     await cell.closeAdmin().catch(() => undefined);
     throw err;
   }

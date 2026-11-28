@@ -14,6 +14,7 @@ import { ensureHappBucketCell } from "../src/holochain/cell-admin";
 import { HolochainManifestStore } from "../src/manifest/holochain";
 import { createSignedReadUrl, type S3Credential, signSigV4Headers } from "../src/s3/sigv4";
 import { startS3Server } from "../src/server";
+import { ChainBlobDriver } from "../src/storage/chain-blob";
 import { LocalFsBlobDriver } from "../src/storage/local-fs";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
@@ -540,6 +541,75 @@ async function main(): Promise<void> {
     });
     assert(rePutRetain.status === 200, "Re-PUT retain object expected 200");
 
+    const fsStatsBeforeModeA = await blobDriver.stats();
+    // 5b. Mode A pure-chain vault (< 500 MiB, zero external FS/R2 blobs)
+    const modeAServer = startS3Server({
+      manifestStore: store,
+      blobDriver: new ChainBlobDriver({
+        manifestStore: store,
+        partSizeBytes: 256 * 1024,
+        maxVaultBytes: 10 * 1024 * 1024,
+      }),
+      credentials: [cred],
+      masterKey,
+      chunkSizeBytes: 64 * 1024,
+      port: 0,
+    });
+    const modeABaseUrl = `http://127.0.0.1:${modeAServer.port}`;
+    const modeAPayload = new Uint8Array(randomBytes(600 * 1024 + 19));
+    const modeASha = sha256Hex(modeAPayload);
+    try {
+      assert((await signedFetch(modeABaseUrl, cred, "PUT", "/mode-a-vault")).status === 200, "Mode A PUT bucket failed");
+      assert(
+        (await signedFetch(modeABaseUrl, cred, "PUT", "/mode-a-vault/chain/retained.bin", {
+          body: modeAPayload,
+          headers: { "content-type": "application/octet-stream" },
+        })).status === 200,
+        "Mode A PUT object failed",
+      );
+      const modeAGet = await signedFetch(modeABaseUrl, cred, "GET", "/mode-a-vault/chain/retained.bin");
+      assert(modeAGet.status === 200, "Mode A GET object failed");
+      assert(sha256Hex(new Uint8Array(await modeAGet.arrayBuffer())) === modeASha, "Mode A GET SHA-256 mismatch");
+
+      const mStart = 256 * 1024 - 512;
+      const mEnd = 256 * 1024 + 1024;
+      const modeARange = await signedFetch(modeABaseUrl, cred, "GET", "/mode-a-vault/chain/retained.bin", {
+        headers: { range: `bytes=${mStart}-${mEnd}` },
+      });
+      assert(modeARange.status === 206, `Mode A Range expected 206, got ${modeARange.status}`);
+      assert(
+        Buffer.from(new Uint8Array(await modeARange.arrayBuffer())).equals(
+          Buffer.from(modeAPayload.subarray(mStart, mEnd + 1)),
+        ),
+        "Mode A cross-part Range 206 mismatch",
+      );
+
+      assert(
+        (await signedFetch(modeABaseUrl, cred, "PUT", "/mode-a-vault/chain/temp.txt", {
+          body: new TextEncoder().encode("ephemeral"),
+        })).status === 200,
+        "Mode A PUT temp.txt failed",
+      );
+      const modeAList = await signedFetch(modeABaseUrl, cred, "GET", "/mode-a-vault?list-type=2&prefix=chain%2F");
+      assert(modeAList.status === 200, "Mode A ListObjectsV2 failed");
+      const modeAListXml = await modeAList.text();
+      assert(
+        modeAListXml.includes("<Key>chain/retained.bin</Key>") &&
+          modeAListXml.includes("<Key>chain/temp.txt</Key>"),
+        "Mode A ListObjectsV2 missing keys",
+      );
+      assert((await signedFetch(modeABaseUrl, cred, "DELETE", "/mode-a-vault/chain/temp.txt")).status === 204, "Mode A DELETE failed");
+      assert((await signedFetch(modeABaseUrl, cred, "GET", "/mode-a-vault/chain/temp.txt")).status === 404, "Mode A deleted key should 404");
+      const fsStatsAfterModeA = await blobDriver.stats();
+      assert(
+        fsStatsAfterModeA.blobCount === fsStatsBeforeModeA.blobCount &&
+          fsStatsAfterModeA.totalBytes === fsStatsBeforeModeA.totalBytes,
+        "Mode A must write zero external FS blobs",
+      );
+    } finally {
+      modeAServer.stop(true);
+    }
+
     // 6. Presigned read URL succeeds 200, then revokeGrant cuts BOTH presigned GET and header SigV4 to 403
     const presigned = createSignedReadUrl({
       baseUrl,
@@ -637,6 +707,45 @@ async function main(): Promise<void> {
       "Retained object SHA-256 mismatch after conductor restart",
     );
 
+    // Verify Mode A pure-chain object persisted across conductor restart with zero external FS blobs
+    const modeAServer2 = startS3Server({
+      manifestStore: store,
+      blobDriver: new ChainBlobDriver({
+        manifestStore: store,
+        partSizeBytes: 256 * 1024,
+        maxVaultBytes: 10 * 1024 * 1024,
+      }),
+      credentials: [cred2],
+      masterKey,
+      chunkSizeBytes: 64 * 1024,
+      port: 0,
+    });
+    try {
+      const modeARestartGet = await signedFetch(
+        `http://127.0.0.1:${modeAServer2.port}`,
+        cred2,
+        "GET",
+        "/mode-a-vault/chain/retained.bin",
+      );
+      assert(
+        modeARestartGet.status === 200,
+        `Mode A GET after conductor restart expected 200, got ${modeARestartGet.status}`,
+      );
+      assert(
+        sha256Hex(new Uint8Array(await modeARestartGet.arrayBuffer())) === modeASha,
+        "Mode A SHA-256 mismatch after conductor restart",
+      );
+      const modeATempGone = await signedFetch(
+        `http://127.0.0.1:${modeAServer2.port}`,
+        cred2,
+        "GET",
+        "/mode-a-vault/chain/temp.txt",
+      );
+      assert(modeATempGone.status === 404, "Mode A deleted object must stay 404 after restart");
+    } finally {
+      modeAServer2.stop(true);
+    }
+
     const elapsedMs = Math.round(performance.now() - tStart);
     console.log(
       JSON.stringify(
@@ -652,6 +761,8 @@ async function main(): Promise<void> {
             listPaginationTokenPrefix: "hb1:",
             postDeleteBlobCount: zeroStats.blobCount,
             postDeleteTotalBytes: zeroStats.totalBytes,
+            modeAPureChainBytes: modeAPayload.byteLength,
+            modeAPersistedAfterRestart: true,
             revokedAfterRestartStatus: stillRevoked.status,
             retainedObjectSha256Verified: true,
           },

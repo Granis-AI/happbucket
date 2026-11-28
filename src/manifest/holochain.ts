@@ -90,8 +90,23 @@ export class HolochainManifestStore implements ManifestStore {
   private readonly uploads = new Map<string, MultipartUploadSession>();
   private readonly uploadParts = new Map<string, Map<number, MultipartPartRecord>>();
   private readonly revokedKeyCache = new Set<string>();
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly caller: ZomeCaller) {}
+
+  private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.writeChain;
+    let release!: () => void;
+    this.writeChain = new Promise<void>((res) => {
+      release = res;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 
   static async connect(options: HolochainManifestStoreOptions): Promise<HolochainManifestStore> {
     const { AppWebsocket } = await import("@holochain/client");
@@ -130,12 +145,14 @@ export class HolochainManifestStore implements ManifestStore {
     bucket: string,
     options: { versioning?: BucketRecord["versioning"]; defaultRetentionDays?: number | null } = {},
   ): Promise<BucketRecord> {
-    const view = await this.caller.callZome<ZomeBucketView>("create_bucket", {
-      bucket,
-      created_at_ms: Date.now(),
-      versioning: options.versioning ?? "Disabled",
-      default_retention_days: options.defaultRetentionDays ?? null,
-    });
+    const view = await this.withWriteLock(() =>
+      this.caller.callZome<ZomeBucketView>("create_bucket", {
+        bucket,
+        created_at_ms: Date.now(),
+        versioning: options.versioning ?? "Disabled",
+        default_retention_days: options.defaultRetentionDays ?? null,
+      }),
+    );
     return {
       bucket: view.bucket,
       createdAtMs: view.created_at_ms,
@@ -156,21 +173,23 @@ export class HolochainManifestStore implements ManifestStore {
   }
 
   async putManifest(manifest: ObjectManifestRecord): Promise<ObjectManifestRecord> {
-    const view = await this.caller.callZome<ZomeManifestView>("put_manifest", {
-      bucket: manifest.bucket,
-      key: manifest.key,
-      version_id: manifest.versionId,
-      etag: manifest.etag,
-      size_bytes: manifest.sizeBytes,
-      plaintext_sha256: manifest.plaintextSha256,
-      blake3_root: manifest.blake3Root,
-      content_type: manifest.contentType,
-      blob_ref: manifest.blobRef,
-      chunk_size_bytes: manifest.chunkSizeBytes,
-      wrapped_dek: manifest.wrappedDek,
-      created_at_ms: manifest.createdAtMs,
-      replace_existing: true,
-    });
+    const view = await this.withWriteLock(() =>
+      this.caller.callZome<ZomeManifestView>("put_manifest", {
+        bucket: manifest.bucket,
+        key: manifest.key,
+        version_id: manifest.versionId,
+        etag: manifest.etag,
+        size_bytes: manifest.sizeBytes,
+        plaintext_sha256: manifest.plaintextSha256,
+        blake3_root: manifest.blake3Root,
+        content_type: manifest.contentType,
+        blob_ref: manifest.blobRef,
+        chunk_size_bytes: manifest.chunkSizeBytes,
+        wrapped_dek: manifest.wrappedDek,
+        created_at_ms: manifest.createdAtMs,
+        replace_existing: true,
+      }),
+    );
     return toManifestRecord(view);
   }
 
@@ -207,11 +226,13 @@ export class HolochainManifestStore implements ManifestStore {
   }
 
   async retireManifest(bucket: string, key: string, versionId?: string): Promise<boolean> {
-    return this.caller.callZome<boolean>("retire_manifest", {
-      bucket,
-      key,
-      version_id: versionId ?? null,
-    });
+    return this.withWriteLock(() =>
+      this.caller.callZome<boolean>("retire_manifest", {
+        bucket,
+        key,
+        version_id: versionId ?? null,
+      }),
+    );
   }
 
   async bucketUsage(bucket: string): Promise<BucketUsageRecord> {
@@ -269,14 +290,16 @@ export class HolochainManifestStore implements ManifestStore {
   }
 
   async putPart(part: ObjectPartInput): Promise<{ sha256: string; sizeBytes: number }> {
-    const view = await this.caller.callZome<{ sha256: string; size_bytes: number }>("put_part", {
-      bucket: part.bucket,
-      key: part.key,
-      upload_id: part.uploadId,
-      part_number: part.partNumber,
-      data: part.data,
-      sha256: part.sha256,
-    });
+    const view = await this.withWriteLock(() =>
+      this.caller.callZome<{ sha256: string; size_bytes: number }>("put_part", {
+        bucket: part.bucket,
+        key: part.key,
+        upload_id: part.uploadId,
+        part_number: part.partNumber,
+        data: part.data,
+        sha256: part.sha256,
+      }),
+    );
     return { sha256: view.sha256, sizeBytes: view.size_bytes };
   }
 
@@ -304,17 +327,19 @@ export class HolochainManifestStore implements ManifestStore {
     const revokedAtMs = Date.now();
     this.revokedKeyCache.add(`${grantTag}\0${keyId}`);
     this.revokedKeyCache.add(`*\0${keyId}`);
-    const view = await this.caller.callZome<{
-      grant_tag: string;
-      key_id: string;
-      revoked_at_ms: number;
-      reason: string;
-    }>("revoke_grant", {
-      grant_tag: grantTag,
-      key_id: keyId,
-      revoked_at_ms: revokedAtMs,
-      reason,
-    });
+    const view = await this.withWriteLock(() =>
+      this.caller.callZome<{
+        grant_tag: string;
+        key_id: string;
+        revoked_at_ms: number;
+        reason: string;
+      }>("revoke_grant", {
+        grant_tag: grantTag,
+        key_id: keyId,
+        revoked_at_ms: revokedAtMs,
+        reason,
+      }),
+    );
     return {
       grantTag: view.grant_tag,
       keyId: view.key_id,
