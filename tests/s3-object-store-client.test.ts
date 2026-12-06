@@ -173,22 +173,30 @@ describe("HappBucketObjectStore Client Adapter (M4)", () => {
     ).rejects.toBeInstanceOf(ObjectIntegrityError);
   });
 
-  test("direct key mode supports automatic multipart upload and paginated list()", async () => {
-    const client = makeClient({
-      multipartThresholdBytes: 5 * 1024 * 1024,
-      multipartPartSizeBytes: 5 * 1024 * 1024,
-    });
+  test("direct key mode supports automatic multipart upload (>16 MiB default) and paginated list()", async () => {
+    const client = makeClient();
 
-    const big = new Uint8Array(randomBytes(6 * 1024 * 1024 + 321));
+    const big = new Uint8Array(randomBytes(17 * 1024 * 1024 + 137));
     const desc = await client.put({
       key: "backups/big-artifact.bin",
       bytes: big,
       contentType: "application/octet-stream",
     });
-    expect(desc.etag).toContain("-2");
+    expect(desc.etag).toContain("-3");
+    expect(desc.sizeBytes).toBe(big.byteLength);
 
     const downloaded = await client.get({ key: "backups/big-artifact.bin" });
     expect(downloaded).toEqual(big);
+
+    const boundaryRange = await client.getRange({
+      key: "backups/big-artifact.bin",
+      start: 8 * 1024 * 1024 - 128,
+      end: 8 * 1024 * 1024 + 255,
+    });
+    expect(boundaryRange).toEqual(big.subarray(8 * 1024 * 1024 - 128, 8 * 1024 * 1024 + 256));
+
+    await client.delete({ key: "backups/big-artifact.bin" });
+    expect(await client.head({ key: "backups/big-artifact.bin" })).toBeNull();
 
     for (const k of ["paged/1.txt", "paged/2.txt", "paged/3.txt"]) {
       await client.put({ key: k, bytes: new TextEncoder().encode(k) });

@@ -194,6 +194,102 @@ describe("hAppBucket Live HTTP S3 Gateway", () => {
     expect((await blobDriver.stats()).totalBytes).toBe(0);
   });
 
+  test("zero-byte objects, suffix ranges, multi-chunk boundary ranges, and overwrite space reclamation", async () => {
+    expect((await signedFetch("PUT", "/boundary-bucket")).status).toBe(200);
+
+    // 1. Zero-byte object: PUT, HEAD, GET 200, Range -> 416, DELETE reclaims 32-byte HBK1 header blob
+    const putEmpty = await signedFetch("PUT", "/boundary-bucket/empty.bin", {
+      body: new Uint8Array(0),
+      headers: { "content-type": "application/octet-stream" },
+    });
+    expect(putEmpty.status).toBe(200);
+
+    const headEmpty = await signedFetch("HEAD", "/boundary-bucket/empty.bin");
+    expect(headEmpty.status).toBe(200);
+    expect(headEmpty.headers.get("content-length")).toBe("0");
+
+    const getEmpty = await signedFetch("GET", "/boundary-bucket/empty.bin");
+    expect(getEmpty.status).toBe(200);
+    expect(new Uint8Array(await getEmpty.arrayBuffer()).byteLength).toBe(0);
+
+    for (const range of ["bytes=0-0", "bytes=0-", "bytes=-1"]) {
+      const emptyRange = await signedFetch("GET", "/boundary-bucket/empty.bin", {
+        headers: { range },
+      });
+      expect(emptyRange.status).toBe(416);
+      expect(emptyRange.headers.get("content-range")).toBe("bytes */0");
+    }
+
+    expect((await blobDriver.stats()).blobCount).toBe(1);
+    expect((await signedFetch("DELETE", "/boundary-bucket/empty.bin")).status).toBe(204);
+    expect(await blobDriver.stats()).toEqual({ blobCount: 0, totalBytes: 0 });
+
+    // 2. Multi-chunk object (200 KiB + 17 bytes -> 3 full 64 KiB chunks + 8 KiB + 17 B tail)
+    const chunk = 64 * 1024;
+    const payload = new Uint8Array(randomBytes(200 * 1024 + 17));
+    expect(
+      (
+        await signedFetch("PUT", "/boundary-bucket/multi.bin", {
+          body: payload,
+          headers: { "content-type": "application/octet-stream" },
+        })
+      ).status,
+    ).toBe(200);
+
+    const expectRange = async (range: string, start: number, end: number) => {
+      const res = await signedFetch("GET", "/boundary-bucket/multi.bin", {
+        headers: { range },
+      });
+      expect(res.status).toBe(206);
+      expect(res.headers.get("content-range")).toBe(`bytes ${start}-${end}/${payload.byteLength}`);
+      expect(res.headers.get("content-length")).toBe(String(end - start + 1));
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(payload.subarray(start, end + 1));
+    };
+
+    // Exact chunk 0 and chunk 1 boundaries, plus 2-byte straddle
+    await expectRange(`bytes=0-${chunk - 1}`, 0, chunk - 1);
+    await expectRange(`bytes=${chunk}-${2 * chunk - 1}`, chunk, 2 * chunk - 1);
+    await expectRange(`bytes=${chunk - 1}-${chunk}`, chunk - 1, chunk);
+
+    // Suffix ranges: within tail chunk, crossing chunk boundary, and exceeding totalSize
+    await expectRange("bytes=-500", payload.byteLength - 500, payload.byteLength - 1);
+    await expectRange("bytes=-70000", payload.byteLength - 70000, payload.byteLength - 1);
+    await expectRange("bytes=-99999999", 0, payload.byteLength - 1);
+
+    // Open-ended and clamped-end ranges spanning multiple chunk boundaries
+    await expectRange(`bytes=${2 * chunk - 1}-`, 2 * chunk - 1, payload.byteLength - 1);
+    await expectRange(
+      `bytes=${payload.byteLength - 128}-${payload.byteLength + 5000}`,
+      payload.byteLength - 128,
+      payload.byteLength - 1,
+    );
+
+    for (const invalidRange of ["bytes=-0", "bytes=200-100"]) {
+      const bad = await signedFetch("GET", "/boundary-bucket/multi.bin", {
+        headers: { range: invalidRange },
+      });
+      expect(bad.status).toBe(416);
+      expect(bad.headers.get("content-range")).toBe(`bytes */${payload.byteLength}`);
+    }
+
+    // 3. Overwrite reclaims superseded blob immediately; DELETE reclaims remaining bytes
+    const smaller = new Uint8Array(randomBytes(128));
+    expect(
+      (
+        await signedFetch("PUT", "/boundary-bucket/multi.bin", {
+          body: smaller,
+          headers: { "content-type": "application/octet-stream" },
+        })
+      ).status,
+    ).toBe(200);
+    const statsAfterOverwrite = await blobDriver.stats();
+    expect(statsAfterOverwrite.blobCount).toBe(1);
+    expect(statsAfterOverwrite.totalBytes).toBeLessThan(payload.byteLength);
+
+    expect((await signedFetch("DELETE", "/boundary-bucket/multi.bin")).status).toBe(204);
+    expect(await blobDriver.stats()).toEqual({ blobCount: 0, totalBytes: 0 });
+  });
+
   test("10+ MiB Multipart upload + Range read + presigned URL + instant revocation 403", async () => {
     await signedFetch("PUT", "/mp-bucket");
 
